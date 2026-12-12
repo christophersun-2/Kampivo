@@ -1,0 +1,33 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env.*.local
+*.log
+.storage/
+reference/
+next-env.d.ts
+*.tsbuildinfo
+.freebuff/
+.cloud-attachments/
+snapshots/
+backups/
+
+# Internal working documents, kept on disk only
+ADMIN-REFINEMENT-LOG.md
+ADMIN_AUDIT.md
+ARCHITECTURE.md
+DATABASE_DOCUMENTATION.md
+FEATURE_GAPS.md
+FEATURE_GAP_ANALYSIS.md
+IMPLEMENTATION_REPORT.md
+MEMORY.md
+PROJECT_AUDIT.md
+ROLE_PERMISSION_MATRIX.md
+SCALING-REPORT.md
+SECURITY_AUDIT.md
+TEST_REPORT.md
+
+# Local Windows helper with an absolute path
+run-cleanup.cmd

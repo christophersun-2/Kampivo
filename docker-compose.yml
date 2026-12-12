@@ -1,0 +1,61 @@
+# Local production-like run: database + app + daily cleanup timer.
+# Start: docker compose up -d --build
+# The daily timer wakes once a day to expire old listings and remove
+# finished rows. It does not keep a server running by itself.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kampivo
+      POSTGRES_PASSWORD: kampivo_dev
+      POSTGRES_DB: kampivo
+    ports:
+      - "5433:5432"
+    volumes:
+      - kampivo_pgdata:/var/lib/postgresql/data
+
+  clamav:
+    image: clamav/clamav:stable
+    # The scanner downloads its virus signatures on first start. That can take
+    # a few minutes and about 1 GB of memory. Until it is ready, uploads fail
+    # with a clear message instead of being saved unchecked.
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "clamdcheck.sh || exit 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 5m
+
+  app:
+    build: .
+    depends_on:
+      - db
+      - clamav
+    environment:
+      DATABASE_URL: postgresql://kampivo:kampivo_dev@db:5432/kampivo
+      AUTH_SECRET: ${AUTH_SECRET:?set a long random AUTH_SECRET in .env}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:?set BOOTSTRAP_ADMIN_EMAIL in .env}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?set BOOTSTRAP_ADMIN_PASSWORD in .env}
+      APP_URL: ${APP_URL:-http://127.0.0.1:3100}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      STORAGE_DIR: /app/.storage
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+    ports:
+      - "3101:3100"
+    volumes:
+      - kampivo_storage:/app/.storage
+
+  cleanup:
+    build: .
+    depends_on:
+      - db
+    environment:
+      DATABASE_URL: postgresql://kampivo:kampivo_dev@db:5432/kampivo
+    command: ["sh", "-c", "while true; do npx tsx scripts/cleanup.ts; sleep 86400; done"]
+
+volumes:
+  kampivo_pgdata:
+  kampivo_storage:
