@@ -550,6 +550,23 @@ export const notifications = pgTable(
 );
 
 /* ---------------------------------------------------------------------------
+ * Cleanup runs. One row per daily job. The health route reads the last good
+ * run, so a job that stops is seen and not guessed.
+ * ------------------------------------------------------------------------ */
+export const cleanupRuns = pgTable(
+  "cleanup_runs",
+  {
+    id: text("id").primaryKey(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    ok: boolean("ok").notNull().default(false),
+    counts: jsonb("counts"),
+    error: text("error"),
+  },
+  (t) => [index("cleanup_runs_started_idx").on(t.startedAt)],
+);
+
+/* ---------------------------------------------------------------------------
  * Attempt limits. One row per key. The count and the reset time are
  * stored in the database, so the limit works when more than one server
  * runs the app. Old rows are removed when they expire.

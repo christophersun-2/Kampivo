@@ -1,10 +1,14 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, lt, lte } from "drizzle-orm";
 import { db } from "./db";
 import {
+  adminAuditLog,
   blockedDetails,
+  cleanupRuns,
   errorEvents,
   listingViews,
   listings,
+  notifications,
   rateLimits,
   sessions,
   userSearches,
@@ -20,7 +24,10 @@ const MAX_BATCHES = 200;
  * - listings whose time has passed become EXPIRED;
  * - finished attempt-limit rows are removed;
  * - finished 30-day block rows are removed;
- * - expired sign-in sessions are removed.
+ * - expired sign-in sessions are removed;
+ * - buyer activity (views, searches) and error rows are removed after 180
+ *   and 30 days;
+ * - read-or-not notifications go after 180 days, audit rows after 365 days.
  * Each step is counted so the caller can log what happened.
  */
 export async function runCleanup(): Promise<Record<string, number>> {
@@ -115,7 +122,61 @@ export async function runCleanup(): Promise<Record<string, number>> {
     (rows) => rows.map((row) => row.id),
   );
 
+  // Notifications and audit rows used to grow for ever.
+  counts.oldNotifications = await deleteInBatches(
+    () =>
+      db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .where(lt(notifications.createdAt, daysAgo(180)))
+        .limit(BATCH),
+    (ids) =>
+      db.delete(notifications).where(inArray(notifications.id, ids)).returning({ id: notifications.id }),
+    (rows) => rows.map((row) => row.id),
+  );
+
+  counts.oldAdminAuditRows = await deleteInBatches(
+    () =>
+      db
+        .select({ id: adminAuditLog.id })
+        .from(adminAuditLog)
+        .where(lt(adminAuditLog.createdAt, daysAgo(365)))
+        .limit(BATCH),
+    (ids) =>
+      db.delete(adminAuditLog).where(inArray(adminAuditLog.id, ids)).returning({ id: adminAuditLog.id }),
+    (rows) => rows.map((row) => row.id),
+  );
+
   return counts;
+}
+
+/**
+ * Run the cleanup and save the result, so the health route can see a job that
+ * failed or stopped. The row is written before the work starts. A crash leaves
+ * a row with no finish time, and no false "all good".
+ */
+export async function recordCleanupRun(): Promise<Record<string, number>> {
+  const id = randomUUID();
+  await db.insert(cleanupRuns).values({ id, startedAt: new Date() });
+
+  try {
+    const counts = await runCleanup();
+    await db
+      .update(cleanupRuns)
+      .set({ finishedAt: new Date(), ok: true, counts })
+      .where(eq(cleanupRuns.id, id));
+    return counts;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await db
+      .update(cleanupRuns)
+      .set({ finishedAt: new Date(), ok: false, error: message.slice(0, 1_000) })
+      .where(eq(cleanupRuns.id, id))
+      .catch((saveError) => {
+        console.error("[cleanup] could not save the failed run", saveError);
+      });
+    throw error;
+  }
 }
 
 function daysAgo(days: number): Date {

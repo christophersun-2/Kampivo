@@ -4,6 +4,9 @@ import { stat } from "node:fs/promises";
 /** One health check result. "skipped" means the part is not set up yet. */
 export type Check = "ok" | "error" | "skipped";
 
+/** A daily job that did not finish in 26 hours is late, not only slow. */
+const CLEANUP_MAX_AGE_MS = 26 * 60 * 60 * 1000;
+
 export async function checkDatabase(): Promise<Check> {
   try {
     const { db } = await import("./db");
@@ -49,4 +52,29 @@ export async function checkScanner(): Promise<Check> {
     socket.on("connect", () => done("ok"));
     socket.on("error", () => done("error"));
   });
+}
+
+/**
+ * The last good cleanup run must be less than 26 hours old.
+ * No run yet means the job is not set up here, so it is "skipped".
+ */
+export async function checkCleanup(): Promise<Check> {
+  try {
+    const { db } = await import("./db");
+    const { desc, eq } = await import("drizzle-orm");
+    const { cleanupRuns } = await import("@/src/db/schema");
+    const rows = await db
+      .select({ finishedAt: cleanupRuns.finishedAt })
+      .from(cleanupRuns)
+      .where(eq(cleanupRuns.ok, true))
+      .orderBy(desc(cleanupRuns.finishedAt))
+      .limit(1);
+    const last = rows[0]?.finishedAt;
+    if (!last) return "skipped";
+    const age = Date.now() - new Date(last).getTime();
+    return age < CLEANUP_MAX_AGE_MS ? "ok" : "error";
+  } catch (error) {
+    console.error("[health] cleanup check failed", error);
+    return "error";
+  }
 }
