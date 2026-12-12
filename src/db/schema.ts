@@ -617,6 +617,38 @@ export const blockedDetails = pgTable(
   ],
 );
 
+/* ---------------------------------------------------------------------------
+ * Error events. One row per caught error, with the facts that explain it:
+ * where it happened, the error name, message, code, stack and a short
+ * context. Written by src/lib/diagnostics.ts. No foreign keys: a deleted
+ * user or listing must never stop the log. Old rows are removed after
+ * 30 days by the cleanup job.
+ * ------------------------------------------------------------------------ */
+export const errorEvents = pgTable(
+  "error_events",
+  {
+    id: text("id").primaryKey(),
+    /** request, action, client, job or startup. */
+    source: text("source").notNull(),
+    name: text("name").notNull(),
+    message: text("message").notNull(),
+    /** A short reason code, for example a Postgres code such as 23505. */
+    code: text("code"),
+    route: text("route"),
+    method: text("method"),
+    userId: text("user_id"),
+    /** The Next.js error digest, so a user's screen can be matched to a row. */
+    digest: text("digest"),
+    stack: text("stack"),
+    meta: jsonb("meta"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("error_events_created_idx").on(t.createdAt),
+    index("error_events_source_idx").on(t.source, t.createdAt),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type Listing = typeof listings.$inferSelect;
 export type Campus = typeof campuses.$inferSelect;

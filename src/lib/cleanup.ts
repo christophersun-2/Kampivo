@@ -2,6 +2,7 @@ import { and, eq, inArray, lt, lte } from "drizzle-orm";
 import { db } from "./db";
 import {
   blockedDetails,
+  errorEvents,
   listingViews,
   listings,
   rateLimits,
@@ -98,6 +99,19 @@ export async function runCleanup(): Promise<Record<string, number>> {
         .limit(BATCH),
     (ids) =>
       db.delete(userSearches).where(inArray(userSearches.id, ids)).returning({ id: userSearches.id }),
+    (rows) => rows.map((row) => row.id),
+  );
+
+  // Error rows are for finding a cause this month, not for keeping for ever.
+  counts.oldErrorEvents = await deleteInBatches(
+    () =>
+      db
+        .select({ id: errorEvents.id })
+        .from(errorEvents)
+        .where(lt(errorEvents.createdAt, daysAgo(30)))
+        .limit(BATCH),
+    (ids) =>
+      db.delete(errorEvents).where(inArray(errorEvents.id, ids)).returning({ id: errorEvents.id }),
     (rows) => rows.map((row) => row.id),
   );
 

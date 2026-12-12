@@ -22,6 +22,7 @@ import { UniversitiesSection } from "@/app/admin/_sections/Universities";
 import { AnnouncementsSection } from "@/app/admin/_sections/Announcements";
 import { AppSettingsSection } from "@/app/admin/_sections/AppSettings";
 import { AuditSection } from "@/app/admin/_sections/Audit";
+import { DiagnosticsSection } from "@/app/admin/_sections/Diagnostics";
 import { SecuritySection } from "@/app/admin/_sections/Security";
 
 export const metadata: Metadata = { title: "Admin" };
@@ -104,6 +105,7 @@ export default async function AdminPage({
           {tab === "announcements" && <AnnouncementsSection />}
           {tab === "settings" && <AppSettingsSection />}
           {tab === "audit" && <AuditSection sp={sp} />}
+          {tab === "diagnostics" && <DiagnosticsSection sp={sp} />}
           {tab === "security" && <SecuritySection currentUserId={user.id} />}
         </div>
       </div>

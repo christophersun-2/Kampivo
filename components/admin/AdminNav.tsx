@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { adminHref } from "@/app/admin/_lib/query";
-import { BanIcon, BuildingIcon, ClockIcon, FlagIcon, GridIcon, KeyIcon, LayersIcon, MegaphoneIcon, SettingsIcon, ShieldIcon, ShieldPlainIcon, StoreIcon, TagIcon, UsersIcon } from "@/components/icons";
+import { AlertIcon, BanIcon, BuildingIcon, ClockIcon, FlagIcon, GridIcon, KeyIcon, LayersIcon, MegaphoneIcon, SettingsIcon, ShieldIcon, ShieldPlainIcon, StoreIcon, TagIcon, UsersIcon } from "@/components/icons";
 import type { AdminTab } from "@/src/lib/auth";
 
 const ICONS: Record<AdminTab, React.ReactNode> = {
@@ -17,6 +17,7 @@ const ICONS: Record<AdminTab, React.ReactNode> = {
   announcements: <MegaphoneIcon />,
   settings: <SettingsIcon />,
   audit: <ClockIcon />,
+  diagnostics: <AlertIcon />,
   security: <ShieldPlainIcon />,
 };
 
@@ -34,6 +35,7 @@ export const TAB_LABELS: Record<AdminTab, string> = {
   announcements: "Announcements",
   settings: "Settings",
   audit: "Audit log",
+  diagnostics: "Errors",
   security: "Security",
 };
 

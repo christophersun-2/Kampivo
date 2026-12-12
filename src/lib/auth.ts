@@ -135,6 +135,7 @@ export const ADMIN_TAB_ROLES = {
   announcements: ["SUPER_ADMIN", "SUPPORT"],
   settings: ["SUPER_ADMIN"],
   audit: ["SUPER_ADMIN", "FINANCE_ADMIN", "DISPUTE_OFFICER"],
+  diagnostics: ["SUPER_ADMIN"],
   security: ["SUPER_ADMIN", "MODERATOR", "DISPUTE_OFFICER", "FINANCE_ADMIN", "SUPPORT"],
 } as const;
 
