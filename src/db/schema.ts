@@ -11,6 +11,7 @@ import {
   jsonb,
   primaryKey,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 /* ---------------------------------------------------------------------------
  * Enums
@@ -255,6 +256,12 @@ export const listings = pgTable(
     index("listings_campus_idx").on(t.campusId, t.status),
     index("listings_seller_idx").on(t.sellerId),
     index("listings_category_idx").on(t.category),
+    // Word search on title and description. Made by drizzle/0009_search_index.sql.
+    index("listings_title_trgm_idx").using("gin", sql`${t.title} gin_trgm_ops`),
+    index("listings_description_trgm_idx").using(
+      "gin",
+      sql`${t.description} gin_trgm_ops`,
+    ),
   ],
 );
 
@@ -450,6 +457,9 @@ export const conversations = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     lastMessageAt: timestamp("last_message_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Copy of the newest message, so the inbox needs no join into messages. */
+    lastMessageBody: text("last_message_body"),
+    lastMessageSenderId: text("last_message_sender_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("conversations_pair_idx").on(t.buyerId, t.sellerId)],

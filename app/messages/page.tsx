@@ -11,6 +11,15 @@ import { AlertIcon, MessageIcon } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Messages" };
 
+/** One page of the inbox. A busy seller never loads every conversation. */
+const PAGE_SIZE = 25;
+
+type Params = Promise<Record<string, string | string[] | undefined>>;
+
+function single(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value[0] : value) ?? "";
+}
+
 function timeLabel(date: Date) {
   const now = new Date();
   const sameDay = date.toDateString() === now.toDateString();
@@ -19,10 +28,13 @@ function timeLabel(date: Date) {
     : date.toLocaleDateString("en-NG", { day: "numeric", month: "short" });
 }
 
-export default async function MessagesPage() {
+export default async function MessagesPage({ searchParams }: { searchParams: Params }) {
   const user = await getCurrentUser();
   if (!user) redirect("/account");
   if (user.role === "ADMIN") redirect("/admin");
+
+  const requestedPage = Number.parseInt(single((await searchParams).page), 10);
+  const page = Number.isFinite(requestedPage) && requestedPage > 0 ? requestedPage : 1;
 
   const buyer = alias(users, "buyer");
   const seller = alias(users, "seller");
@@ -33,9 +45,10 @@ export default async function MessagesPage() {
       buyerId: conversations.buyerId,
       sellerId: conversations.sellerId,
       lastMessageAt: conversations.lastMessageAt,
+      lastMessageBody: conversations.lastMessageBody,
+      lastMessageSenderId: conversations.lastMessageSenderId,
       buyerName: buyer.fullName,
       sellerName: seller.fullName,
-      listingId: listings.id,
       listingTitle: listings.title,
     })
     .from(conversations)
@@ -43,43 +56,28 @@ export default async function MessagesPage() {
     .innerJoin(seller, eq(seller.id, conversations.sellerId))
     .leftJoin(listings, eq(listings.id, conversations.listingId))
     .where(or(eq(conversations.buyerId, user.id), eq(conversations.sellerId, user.id)))
-    .orderBy(desc(conversations.lastMessageAt));
+    .orderBy(desc(conversations.lastMessageAt))
+    .limit(PAGE_SIZE + 1)
+    .offset((page - 1) * PAGE_SIZE);
 
-  const ids = rows.map((row) => row.id);
+  // One extra row tells us if an older page exists.
+  const hasOlder = rows.length > PAGE_SIZE;
+  const visible = rows.slice(0, PAGE_SIZE);
+  const ids = visible.map((row) => row.id);
 
-  const [lastRows, unreadRows] = await Promise.all([
-    ids.length
-      ? db
-          .select({ conversationId: messages.conversationId, body: messages.body, senderId: messages.senderId })
-          .from(messages)
-          .where(inArray(messages.conversationId, ids))
-          .orderBy(desc(messages.createdAt))
-          .limit(ids.length * 20)
-      : Promise.resolve([]),
-    ids.length
-      ? db
-          .select({ conversationId: messages.conversationId, total: count() })
-          .from(messages)
-          .where(
-            and(
-              inArray(messages.conversationId, ids),
-              isNull(messages.readAt),
-              ne(messages.senderId, user.id),
-            ),
-          )
-          .groupBy(messages.conversationId)
-      : Promise.resolve([]),
-  ]);
-
-  const lastMessage = new Map<string, { body: string; mine: boolean }>();
-  for (const message of lastRows) {
-    if (!lastMessage.has(message.conversationId)) {
-      lastMessage.set(message.conversationId, {
-        body: message.body,
-        mine: message.senderId === user.id,
-      });
-    }
-  }
+  const unreadRows = ids.length
+    ? await db
+        .select({ conversationId: messages.conversationId, total: count() })
+        .from(messages)
+        .where(
+          and(
+            inArray(messages.conversationId, ids),
+            isNull(messages.readAt),
+            ne(messages.senderId, user.id),
+          ),
+        )
+        .groupBy(messages.conversationId)
+    : [];
   const unread = new Map(unreadRows.map((row) => [row.conversationId, Number(row.total)]));
 
   return (
@@ -94,7 +92,7 @@ export default async function MessagesPage() {
         </div>
       </div>
 
-      {rows.length === 0 ? (
+      {visible.length === 0 ? (
         <EmptyState
           icon={<MessageIcon />}
           title="No messages yet"
@@ -107,9 +105,8 @@ export default async function MessagesPage() {
         />
       ) : (
         <div className="inbox">
-          {rows.map((row) => {
+          {visible.map((row) => {
             const otherName = row.buyerId === user.id ? row.sellerName : row.buyerName;
-            const last = lastMessage.get(row.id);
             const unreadCount = unread.get(row.id) ?? 0;
             return (
               <Link className="inbox-row" href={`/messages/${row.id}`} key={row.id}>
@@ -121,7 +118,9 @@ export default async function MessagesPage() {
                   </span>
                   {row.listingTitle && <span className="inbox-listing">{row.listingTitle}</span>}
                   <span className="inbox-preview">
-                    {last ? `${last.mine ? "You: " : ""}${last.body}` : "No messages yet."}
+                    {row.lastMessageBody
+                      ? `${row.lastMessageSenderId === user.id ? "You: " : ""}${row.lastMessageBody}`
+                      : "No messages yet."}
                   </span>
                 </span>
                 {unreadCount > 0 && (
@@ -133,6 +132,26 @@ export default async function MessagesPage() {
             );
           })}
         </div>
+      )}
+
+      {(page > 1 || hasOlder) && (
+        <nav className="pager" aria-label="Inbox pages">
+          {page > 1 ? (
+            <Link className="btn small" href={page === 2 ? "/messages" : `/messages?page=${page - 1}`}>
+              Newer
+            </Link>
+          ) : (
+            <span className="btn small disabled">Newer</span>
+          )}
+          <span className="pager-state">Page {page}</span>
+          {hasOlder ? (
+            <Link className="btn small" href={`/messages?page=${page + 1}`}>
+              Older
+            </Link>
+          ) : (
+            <span className="btn small disabled">Older</span>
+          )}
+        </nav>
       )}
 
       <div className="card" style={{ marginTop: 20 }}>

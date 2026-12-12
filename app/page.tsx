@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, isNull, lte, or, type SQL } from "drizzle-orm";
 import { after } from "next/server";
+import { unstable_cache } from "next/cache";
 import { db } from "@/src/lib/db";
 import { campuses, listingImages, listings, users, userSearches } from "@/src/db/schema";
 import { getCurrentUser } from "@/src/lib/auth";
@@ -19,6 +20,7 @@ import {
 } from "@/components/icons";
 import { getManagedCategories, getCategoryLabels } from "@/src/lib/categories";
 import { newId } from "@/src/lib/crypto";
+import { CACHE_SECONDS, CACHE_TAGS } from "@/src/lib/cache";
 import {
   categoryLabelFor,
   CONDITION_LABELS,
@@ -31,6 +33,33 @@ import {
 export const metadata: Metadata = { title: "Marketplace" };
 
 const PAGE_SIZE = 24;
+
+/**
+ * Counts per category for the filter chips. They change only when a listing
+ * goes live, sells or expires, so the result is kept for a minute and dropped
+ * at once by a listing or admin action that changes the counts.
+ */
+const getListingCounts = unstable_cache(
+  async (campusId: string | null) => {
+    const rows = await db
+      .select({ category: listings.category, total: count() })
+      .from(listings)
+      .where(
+        and(
+          eq(listings.status, "ACTIVE"),
+          or(isNull(listings.expiresAt), gt(listings.expiresAt, new Date()))!,
+          ...(campusId ? [eq(listings.campusId, campusId)] : []),
+        ),
+      )
+      .groupBy(listings.category);
+    return {
+      counts: rows.map((row) => [row.category, Number(row.total)] as [string, number]),
+      total: rows.reduce((sum, row) => sum + Number(row.total), 0),
+    };
+  },
+  ["listing-category-counts"],
+  { tags: [CACHE_TAGS.listingCounts], revalidate: CACHE_SECONDS.listingCounts },
+);
 
 type Params = Promise<Record<string, string | string[] | undefined>>;
 
@@ -104,19 +133,9 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
         ? desc(listings.priceKobo)
         : desc(listings.createdAt);
 
-  const categoryCountRows = await db
-    .select({ category: listings.category, total: count() })
-    .from(listings)
-    .where(
-      and(
-        eq(listings.status, "ACTIVE"),
-        or(isNull(listings.expiresAt), gt(listings.expiresAt, new Date()))!,
-        ...(selectedCampus ? [eq(listings.campusId, selectedCampus.id)] : []),
-      ),
-    )
-    .groupBy(listings.category);
-  const categoryCounts = new Map(categoryCountRows.map((row) => [row.category, Number(row.total)]));
-  const totalListings = categoryCountRows.reduce((sum, row) => sum + Number(row.total), 0);
+  const listingCounts = await getListingCounts(selectedCampus?.id ?? null);
+  const categoryCounts = new Map(listingCounts.counts);
+  const totalListings = listingCounts.total;
 
   const totalRows = await db
     .select({ total: count() })

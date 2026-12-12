@@ -1,6 +1,8 @@
+import { unstable_cache } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/src/lib/db";
 import { appSettings } from "@/src/db/schema";
+import { CACHE_SECONDS, CACHE_TAGS } from "@/src/lib/cache";
 
 export type AppSettings = {
   siteAnnouncement: string;
@@ -14,7 +16,12 @@ const DEFAULTS: AppSettings = {
   defaultListingExpiryDays: 30,
 };
 
-export async function getAppSettings(): Promise<AppSettings> {
+/**
+ * Read once and keep the result for a few minutes. The settings action drops
+ * the cache, so a change from the admin panel shows at once.
+ */
+export const getAppSettings = unstable_cache(
+  async (): Promise<AppSettings> => {
   try {
     const rows = await db.select().from(appSettings);
     const map = new Map(rows.map((r) => [r.key, r.value]));
@@ -27,7 +34,10 @@ export async function getAppSettings(): Promise<AppSettings> {
   } catch {
     return DEFAULTS;
   }
-}
+  },
+  ["app-settings"],
+  { tags: [CACHE_TAGS.settings], revalidate: CACHE_SECONDS.settings },
+);
 
 export async function setAppSetting(key: string, value: string): Promise<void> {
   const now = new Date();

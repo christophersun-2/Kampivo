@@ -1,7 +1,9 @@
+import { unstable_cache } from "next/cache";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/src/lib/db";
 import { categories } from "@/src/db/schema";
 import { CATEGORY_LABELS, type CategoryKey } from "@/src/lib/format";
+import { CACHE_SECONDS, CACHE_TAGS } from "@/src/lib/cache";
 
 export type ManagedCategory = { key: string; label: string; isActive: boolean; sortOrder: number };
 
@@ -9,8 +11,10 @@ export type ManagedCategory = { key: string; label: string; isActive: boolean; s
  * All managed categories, in display order. If the table has no rows (or the
  * query fails), fall back to the built-in labels so the marketplace never
  * breaks because of a missing seed row.
+ * The result is cached; the category actions drop the cache when they write.
  */
-export async function getManagedCategories(): Promise<ManagedCategory[]> {
+export const getManagedCategories = unstable_cache(
+  async (): Promise<ManagedCategory[]> => {
   try {
     const rows = await db
       .select({
@@ -31,7 +35,10 @@ export async function getManagedCategories(): Promise<ManagedCategory[]> {
     isActive: true,
     sortOrder: (index + 1) * 10,
   }));
-}
+  },
+  ["managed-categories"],
+  { tags: [CACHE_TAGS.categories], revalidate: CACHE_SECONDS.categories },
+);
 
 /** Categories that can be picked for a new listing, in display order. */
 export async function getActiveCategories(): Promise<ManagedCategory[]> {

@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/src/lib/db";
 import {
@@ -18,8 +18,8 @@ import {
   studentVerifications,
   users,
 } from "@/src/db/schema";
-import { adminCan, getCurrentUser, type AdminTab } from "@/src/lib/auth";
-import type { User } from "@/src/db/schema";
+import { adminCan, getCurrentUser, type AdminTab, type SessionUser } from "@/src/lib/auth";
+import { CACHE_TAGS } from "@/src/lib/cache";
 import { hashPassword, newId } from "@/src/lib/crypto";
 import { categories } from "@/src/db/schema";
 import { categoryKeyFromLabel, isKnownCategory } from "@/src/lib/categories";
@@ -37,7 +37,7 @@ export type AdminActionState = { ok?: string; error?: string };
  * Server-side permission check for one admin section.
  * Returns null when the signed-in user may not use that section.
  */
-async function adminFor(tab: AdminTab): Promise<User | null> {
+async function adminFor(tab: AdminTab): Promise<SessionUser | null> {
   const user = await getCurrentUser();
   return adminCan(user, tab) ? user : null;
 }
@@ -226,6 +226,7 @@ export async function reviewListingAction(
       return { error: "Another admin already reviewed this listing. Reload the page." };
     }
 
+    revalidateTag(CACHE_TAGS.listingCounts);
     revalidatePath("/admin");
     revalidatePath("/");
     revalidatePath(`/listing/${id}`);
@@ -314,6 +315,7 @@ export async function resolveReportAction(
       return { error: "Another admin already handled this report. Reload the page." };
     }
 
+    revalidateTag(CACHE_TAGS.listingCounts);
     revalidatePath("/admin");
     revalidatePath("/");
     return {
@@ -373,6 +375,7 @@ export async function removeListingAction(
 
     if (!removed) return { error: "This listing is already removed." };
 
+    revalidateTag(CACHE_TAGS.listingCounts);
     revalidatePath("/admin");
     revalidatePath("/");
     return { ok: `Removed “${removed.title}” from the marketplace.` };
@@ -575,6 +578,7 @@ export async function updateCategoryAction(_prev: AdminActionState, formData: Fo
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: "Update category", targetType: "category", targetId: keyRaw, meta: { key: keyRaw, label, sortOrder: sortRaw, isActive } });
     });
   } catch (error) { console.error("[admin] update category failed", error); return { error: "The category was not saved. Try again." }; }
+  revalidateTag(CACHE_TAGS.categories);
   revalidatePath("/admin"); revalidatePath("/");
   return { ok: `Category “${label}” saved.` };
 }
@@ -595,6 +599,7 @@ export async function toggleCategoryActiveAction(_prev: AdminActionState, formDa
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: nextActive ? "Show category" : "Hide category", targetType: "category", targetId: keyRaw, meta: { key: keyRaw, label, isActive: nextActive } });
     });
   } catch (error) { console.error("[admin] toggle category failed", error); return { error: "The category was not changed. Try again." }; }
+  revalidateTag(CACHE_TAGS.categories);
   revalidatePath("/admin"); revalidatePath("/");
   return { ok: nextActive ? `“${label}” is shown on the marketplace.` : `“${label}” is hidden for new listings.` };
 }
@@ -626,6 +631,7 @@ export async function createCategoryAction(_prev: AdminActionState, formData: Fo
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: "Create category", targetType: "category", targetId: keyRaw, meta: { key: keyRaw, label, sortOrder: sortRaw, isActive } });
     });
   } catch (error) { console.error("[admin] create category failed", error); return { error: "The category was not created. Try again." }; }
+  revalidateTag(CACHE_TAGS.categories);
   revalidatePath("/admin"); revalidatePath("/"); revalidatePath("/sell");
   return { ok: `Category "${label}" created (key ${keyRaw}). ${isActive ? "It is shown now." : "It is hidden until you show it."}` };
 }
@@ -700,6 +706,7 @@ export async function createUniversityAction(_prev: AdminActionState, formData: 
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: "Add university", targetType: "campus", targetId: id, meta: { name, institution, city, state, isActive } });
     });
   } catch (error) { console.error("[admin] create university failed", error); return { error: "The university was not added. Try again." }; }
+  revalidateTag(CACHE_TAGS.campuses);
   revalidatePath("/admin"); revalidatePath("/"); revalidatePath("/account");
   return { ok: `University ${name} added. ${isActive ? "It is open now." : "It is closed until you open it."}` };
 }
@@ -722,6 +729,7 @@ export async function updateUniversityAction(_prev: AdminActionState, formData: 
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: "Update university", targetType: "campus", targetId: id, meta: { name, institution, city, state } });
     });
   } catch (error) { console.error("[admin] update university failed", error); return { error: "The university was not saved. Try again." }; }
+  revalidateTag(CACHE_TAGS.campuses);
   revalidatePath("/admin"); revalidatePath("/"); revalidatePath("/account");
   return { ok: `University ${name} saved.` };
 }
@@ -741,6 +749,7 @@ export async function toggleUniversityActiveAction(_prev: AdminActionState, form
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: nextActive ? "Open university" : "Close university", targetType: "campus", targetId: id, meta: { name: current.name, isActive: nextActive } });
     });
   } catch (error) { console.error("[admin] toggle university failed", error); return { error: "The university was not changed. Try again." }; }
+  revalidateTag(CACHE_TAGS.campuses);
   revalidatePath("/admin"); revalidatePath("/"); revalidatePath("/account");
   return { ok: nextActive ? `${current.name} is open. Students can now join and see listings there.` : `${current.name} is closed. New students cannot join there. Old listings stay.` };
 }
@@ -790,6 +799,7 @@ export async function bulkReviewListingsAction(_prev: AdminActionState, formData
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: decision === "APPROVED" ? "Bulk approve listings" : "Bulk reject listings", targetType: "listing", targetId: ids.join(","), meta: { count: changed, note: note || null } });
     });
   } catch (error) { console.error("[admin] bulk review failed", error); return { error: "The bulk decision was not saved. Try again." }; }
+  revalidateTag(CACHE_TAGS.listingCounts);
   revalidatePath("/admin"); revalidatePath("/");
   return { ok: `${changed} listing${changed === 1 ? "" : "s"} ${decision === "APPROVED" ? "approved and live" : "rejected"}.` };
 }
@@ -841,6 +851,7 @@ export async function updateAppSettingsAction(_prev: AdminActionState, formData:
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: "Update app settings", targetType: "setting", targetId: "app", meta: { siteAnnouncement: siteAnnouncement || null, registrationOpen, defaultExpiryDays: daysRaw } });
     });
   } catch (error) { console.error("[admin] settings failed", error); return { error: "The settings were not saved. Try again." }; }
+  revalidateTag(CACHE_TAGS.settings);
   revalidatePath("/admin"); revalidatePath("/", "layout");
   return { ok: "Settings saved." };
 }

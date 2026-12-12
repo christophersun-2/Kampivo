@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/src/lib/db";
 import { adminAuditLog, deletionRequests, sessions, users } from "@/src/db/schema";
-import { createSession, requireUser } from "@/src/lib/auth";
+import { createSession, getCurrentUserSecrets, requireUser } from "@/src/lib/auth";
 import { hashPassword, newId, verifyPassword } from "@/src/lib/crypto";
 import { deleteObject, putObject, UploadError } from "@/src/lib/storage";
 import { isLeakedPassword } from "@/src/lib/password-check";
@@ -84,7 +84,9 @@ export async function changePasswordAction(
   const confirm = String(formData.get("confirmPassword") || "");
 
   if (!current || !next || !confirm) return { error: "Fill in all three password fields." };
-  if (!verifyPassword(current, user.passwordHash)) {
+  const secrets = await getCurrentUserSecrets();
+  if (!secrets) return { error: "Your session has ended. Sign in again." };
+  if (!verifyPassword(current, secrets.passwordHash)) {
     return { error: "Your current password is not correct." };
   }
   if (next.length < 8) return { error: "Use at least 8 characters for the new password." };
@@ -127,7 +129,9 @@ export async function requestDeletionAction(
     return { error: "Admins cannot request deletion here. Ask another admin in the Deletions section." };
   }
   const password = String(formData.get("password") || "");
-  if (!password || !verifyPassword(password, user.passwordHash)) {
+  const secrets = await getCurrentUserSecrets();
+  if (!secrets) return { error: "Your session has ended. Sign in again." };
+  if (!password || !verifyPassword(password, secrets.passwordHash)) {
     return { error: "Enter your current password correctly to request deletion." };
   }
   const reason = String(formData.get("reason") || "").trim().slice(0, 500);

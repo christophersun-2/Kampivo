@@ -2,7 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import QRCode from "qrcode";
 import { db } from "@/src/lib/db";
 import { users } from "@/src/db/schema";
-import { isAdmin, requireAdmin } from "@/src/lib/auth";
+import { isAdmin, requireAdmin, getCurrentUserSecrets } from "@/src/lib/auth";
 import { twoFactorUri } from "@/src/lib/two-factor";
 import {
   confirmTwoFactorAction,
@@ -18,6 +18,9 @@ import { ShieldPlainIcon } from "@/components/icons";
 export async function SecuritySection({ currentUserId }: { currentUserId: string }) {
   const me = await requireAdmin("security");
   const canResetOthers = isAdmin(me) && me.adminRole === "SUPER_ADMIN";
+  // A secret is read only on this page, which is the page that shows it.
+  const mySecrets = await getCurrentUserSecrets();
+  const mySecret = mySecrets?.twoFactorSecret ?? null;
 
   const admins = await db
     .select({
@@ -31,9 +34,9 @@ export async function SecuritySection({ currentUserId }: { currentUserId: string
     .where(eq(users.role, "ADMIN"))
     .orderBy(asc(users.fullName));
 
-  const setupNeeded = !me.twoFactorEnabledAt && !!me.twoFactorSecret;
+  const setupNeeded = !me.twoFactorEnabledAt && !!mySecret;
   const qrDataUrl = setupNeeded
-    ? await QRCode.toDataURL(twoFactorUri(me.email, me.twoFactorSecret!), {
+    ? await QRCode.toDataURL(twoFactorUri(me.email, mySecret!), {
         margin: 1,
         width: 220,
         errorCorrectionLevel: "M",
@@ -97,7 +100,7 @@ export async function SecuritySection({ currentUserId }: { currentUserId: string
                 <p className="muted" style={{ fontSize: 12 }}>
                   Cannot scan? Type this key into the app:
                   <br />
-                  <code style={{ wordBreak: "break-all" }}>{me.twoFactorSecret}</code>
+                  <code style={{ wordBreak: "break-all" }}>{mySecret}</code>
                 </p>
                 <p className="muted" style={{ fontSize: 12 }}>
                   Keep this key somewhere safe. If you lose your phone, a super admin can reset

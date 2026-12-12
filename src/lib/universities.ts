@@ -1,6 +1,8 @@
+import { unstable_cache } from "next/cache";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/src/lib/db";
 import { campuses } from "@/src/db/schema";
+import { CACHE_SECONDS, CACHE_TAGS } from "@/src/lib/cache";
 
 export type ManagedCampus = {
   id: string;
@@ -18,13 +20,18 @@ const FALLBACK: ManagedCampus[] = [
   { id: "iaue", name: "IAUE", slug: "iaue", institution: "Ignatius Ajuru University of Education", city: "Port Harcourt", state: "Rivers", isActive: false },
 ];
 
-export async function getManagedCampuses(): Promise<ManagedCampus[]> {
-  try {
-    const rows = await db.select().from(campuses).orderBy(asc(campuses.name));
-    if (rows.length > 0) return rows;
-  } catch {}
-  return FALLBACK;
-}
+/** All campuses, cached. The university actions drop the cache when they write. */
+export const getManagedCampuses = unstable_cache(
+  async (): Promise<ManagedCampus[]> => {
+    try {
+      const rows = await db.select().from(campuses).orderBy(asc(campuses.name));
+      if (rows.length > 0) return rows;
+    } catch {}
+    return FALLBACK;
+  },
+  ["managed-campuses"],
+  { tags: [CACHE_TAGS.campuses], revalidate: CACHE_SECONDS.campuses },
+);
 
 export async function getActiveCampuses(): Promise<ManagedCampus[]> {
   const all = await getManagedCampuses();

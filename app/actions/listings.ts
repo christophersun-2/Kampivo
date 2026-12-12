@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/src/lib/db";
@@ -14,6 +14,7 @@ import { expiryDateFromDays, getAppSettings } from "@/src/lib/settings";
 import { notifications } from "@/src/db/schema";
 import { conversations } from "@/src/db/schema";
 import { newId } from "@/src/lib/crypto";
+import { CACHE_TAGS } from "@/src/lib/cache";
 
 export type ListingState = { error?: string };
 
@@ -124,6 +125,7 @@ export async function createListingAction(_prev: ListingState, formData: FormDat
     return { error: "The listing could not be saved. Try again." };
   }
 
+  revalidateTag(CACHE_TAGS.listingCounts);
   revalidatePath("/");
   revalidatePath("/dashboard");
   redirect(`/listing/${id}`);
@@ -246,6 +248,7 @@ export async function updateListingAction(
     return { error: "The listing could not be saved. Try again." };
   }
 
+  revalidateTag(CACHE_TAGS.listingCounts);
   revalidatePath("/");
   revalidatePath("/dashboard");
   revalidatePath(`/listing/${id}`);
@@ -305,6 +308,7 @@ export async function setListingStatusAction(formData: FormData): Promise<void> 
     }
   }
 
+  revalidateTag(CACHE_TAGS.listingCounts);
   revalidatePath("/dashboard");
   revalidatePath("/");
   revalidatePath(`/listing/${id}`);

@@ -137,9 +137,14 @@ export async function sendMessageAction(
         senderId: user.id,
         body: parsed.data,
       });
+      // Keep the newest body on the conversation, so the inbox is one query.
       await tx
         .update(conversations)
-        .set({ lastMessageAt: new Date() })
+        .set({
+          lastMessageAt: new Date(),
+          lastMessageBody: parsed.data,
+          lastMessageSenderId: user.id,
+        })
         .where(eq(conversations.id, conversation.id));
       await tx.insert(notifications).values({
         id: newId(),

@@ -40,6 +40,7 @@ password after the first sign-in.
 | Name | What it does |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string |
+| `DATABASE_POOL_MAX`, `DATABASE_STATEMENT_TIMEOUT_MS` | Connection pool size and query time limit |
 | `AUTH_SECRET` | Signs session cookies. Use a long random string |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | First super admin, made by `npm run db:seed` |
 | `APP_URL` | Public base URL used in links |
@@ -90,3 +91,4 @@ cron on the server.
 - The local driver saves uploads to `.storage/`. Back this folder up with the database.
 - `.env` holds secrets and is not in the repository.
 - Every role check runs on the server.
+- `GET /api/health` reports the database, the file folder and the virus scanner. Use it for an uptime check.

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/src/lib/db";
 import { adminAuditLog, users } from "@/src/db/schema";
-import { adminCan, getCurrentUser } from "@/src/lib/auth";
+import { adminCan, getCurrentUser, getCurrentUserSecrets } from "@/src/lib/auth";
 import { hashToken, newId, verifyPassword } from "@/src/lib/crypto";
 import { newTwoFactorSecret, verifyTwoFactorCode } from "@/src/lib/two-factor";
 
@@ -49,11 +49,12 @@ export async function confirmTwoFactorAction(
   const admin = await currentAdmin();
   if (!admin) return { error: "You do not have permission to change two-step sign-in." };
   if (admin.twoFactorEnabledAt) return { ok: "Two-step sign-in is already on." };
-  if (!admin.twoFactorSecret) {
+  const secrets = await getCurrentUserSecrets();
+  if (!secrets?.twoFactorSecret) {
     return { error: "Start the setup first, so we can show you a QR code." };
   }
 
-  if (!verifyTwoFactorCode(String(formData.get("code") || ""), admin.twoFactorSecret)) {
+  if (!verifyTwoFactorCode(String(formData.get("code") || ""), secrets.twoFactorSecret)) {
     return { error: "That code is not correct. Wait for the next code and try again." };
   }
 
@@ -87,15 +88,16 @@ export async function disableTwoFactorAction(
 ): Promise<TwoFactorState> {
   const admin = await currentAdmin();
   if (!admin) return { error: "You do not have permission to change two-step sign-in." };
-  if (!admin.twoFactorEnabledAt || !admin.twoFactorSecret) {
+  const secrets = await getCurrentUserSecrets();
+  if (!admin.twoFactorEnabledAt || !secrets?.twoFactorSecret) {
     return { error: "Two-step sign-in is not on for your account." };
   }
 
   const password = String(formData.get("password") || "");
-  if (!password || !verifyPassword(password, admin.passwordHash)) {
+  if (!password || !verifyPassword(password, secrets.passwordHash)) {
     return { error: "Your password is not correct." };
   }
-  if (!verifyTwoFactorCode(String(formData.get("code") || ""), admin.twoFactorSecret)) {
+  if (!verifyTwoFactorCode(String(formData.get("code") || ""), secrets.twoFactorSecret)) {
     return { error: "That code is not correct. Check your app and try again." };
   }
 

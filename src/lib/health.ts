@@ -1,0 +1,52 @@
+import { connect } from "node:net";
+import { stat } from "node:fs/promises";
+
+/** One health check result. "skipped" means the part is not set up yet. */
+export type Check = "ok" | "error" | "skipped";
+
+export async function checkDatabase(): Promise<Check> {
+  try {
+    const { db } = await import("./db");
+    const { sql } = await import("drizzle-orm");
+    await db.execute(sql`select 1`);
+    return "ok";
+  } catch (error) {
+    console.error("[health] database check failed", error);
+    return "error";
+  }
+}
+
+/** The local file folder must exist and be writable. */
+export async function checkStorage(): Promise<Check> {
+  try {
+    const { writeFile, unlink, mkdir } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const root = join(process.cwd(), process.env.STORAGE_DIR || ".storage");
+    await mkdir(root, { recursive: true });
+    const probe = join(root, `.health-${Date.now()}`);
+    await writeFile(probe, "ok");
+    await unlink(probe);
+    const info = await stat(root);
+    return info.isDirectory() ? "ok" : "error";
+  } catch (error) {
+    console.error("[health] storage check failed", error);
+    return "error";
+  }
+}
+
+/** A short TCP connect to the virus scanner. Not set means the scan is off. */
+export async function checkScanner(): Promise<Check> {
+  const host = (process.env.CLAMAV_HOST || "").trim();
+  if (!host) return "skipped";
+  const port = Number(process.env.CLAMAV_PORT || "3310") || 3310;
+  return new Promise<Check>((resolve) => {
+    const socket = connect({ host, port });
+    const done = (result: Check) => {
+      socket.destroy();
+      resolve(result);
+    };
+    socket.setTimeout(3_000, () => done("error"));
+    socket.on("connect", () => done("ok"));
+    socket.on("error", () => done("error"));
+  });
+}
