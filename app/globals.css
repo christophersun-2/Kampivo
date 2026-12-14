@@ -230,10 +230,15 @@ ul { margin: 0; padding: 0; }
 .profile-trigger[aria-expanded="true"] .profile-chevron { transform: rotate(180deg); }
 
 .profile-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 8px);
-  width: 264px;
+  /* Floating UI sets top, left and the max size inline. These are the
+     defaults, plus a safe height and a scroll area for short screens. */
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: min(276px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -248,8 +253,8 @@ ul { margin: 0; padding: 0; }
   flex-direction: column;
   gap: 2px;
 }
-.profile-menu-head b { font-size: 13px; }
-.profile-menu-head small { font-size: 11.5px; color: var(--muted); }
+.profile-menu-head b { font-size: 13px; overflow-wrap: anywhere; }
+.profile-menu-head small { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .profile-menu a,
 .profile-menu button.menu-item {
   display: flex;
@@ -261,9 +266,12 @@ ul { margin: 0; padding: 0; }
   background: none;
   padding: 9px 10px;
   font-size: 13px;
+  line-height: 1.35;
   color: var(--ink-2);
   border-radius: var(--radius-sm);
 }
+.profile-menu a { white-space: normal; min-width: 0; }
+.profile-menu a > span:not(.menu-count) { min-width: 0; }
 .profile-menu a svg, .profile-menu button svg { width: 15px; height: 15px; color: var(--muted); }
 .profile-menu a:hover,
 .profile-menu button.menu-item:hover { background: var(--surface-sunken); color: var(--ink); }
@@ -1816,6 +1824,34 @@ main {
   .notecards .note { padding: 12px; }
 }
 
+/* Pending submit feedback. The label also changes, so the state is clear
+   with or without motion. */
+.btn[aria-busy="true"],
+.primary[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"]::before,
+.primary[aria-busy="true"]::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 700ms linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Listing detail skeleton */
+.skeleton-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+  gap: 20px 32px;
+  align-items: start;
+}
+@media (max-width: 960px) {
+  .skeleton-detail { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -1835,3 +1871,234 @@ main {
 .review-note { margin: 6px 0 0; color: var(--red, #b42318); font-size: 13px; line-height: 1.5; }
 .reject-form { display: grid; gap: 8px; margin-top: 8px; min-width: 220px; }
 .reject-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 14px; }
+
+/* ============================================================================
+   Toasts, favourite reaction, welcome card, upload progress
+   ========================================================================== */
+
+.toasts {
+  position: fixed;
+  top: 74px;
+  right: 16px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  background: var(--ink);
+  color: #fff;
+  border-radius: var(--radius);
+  padding: 11px 13px;
+  font-size: 13px;
+  line-height: 1.45;
+  box-shadow: var(--shadow-pop);
+  animation: toast-in 160ms ease-out;
+  pointer-events: auto;
+}
+.toast svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+.toast.ok svg { color: var(--brand-tint); }
+.toast.error { background: var(--red); }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* A short pop when an item becomes saved. It does not move the layout. */
+.btn.saved svg { animation: heart-pop 340ms ease-out; }
+@keyframes heart-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.28); }
+  70% { transform: scale(0.94); }
+  100% { transform: scale(1); }
+}
+
+.welcome {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 85;
+  width: min(360px, calc(100vw - 32px));
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  padding: 15px 16px;
+  animation: toast-in 200ms ease-out;
+}
+.welcome-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.welcome-head b { font-size: 14px; }
+.welcome-steps { margin: 10px 0 14px; padding-left: 18px; display: grid; gap: 5px; }
+.welcome-steps li { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+.welcome-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.welcome-actions .primary, .welcome-actions .btn { flex: 1; }
+
+.uploader { display: grid; gap: 8px; }
+.upload-list { display: grid; gap: 6px; }
+.upload-item { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--ink-2); }
+.upload-item svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.upload-name { max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-bar {
+  flex: 1;
+  min-width: 60px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+.upload-bar span { display: block; height: 100%; background: var(--brand); transition: width 120ms linear; }
+.upload-percent { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+.upload-done { font-size: 11.5px; color: var(--brand-strong); font-weight: 600; }
+.upload-error { color: var(--red); font-weight: 600; font-size: 11.5px; }
+
+@media (max-width: 700px) {
+  .toasts { top: auto; bottom: 12px; left: 16px; right: 16px; width: auto; }
+  .welcome { bottom: 12px; }
+}
+
+/* ============================================================================
+   Mobile refinement pass
+   These rules sit last so they tune the phone layout without touching the
+   desktop rules above. Each one solves a specific crowded or cramped spot.
+   ========================================================================== */
+
+/* Long text grows with the person's words instead of sitting in a tiny box.
+   TextareaGrow sets the height; these are the safe limits. */
+textarea { min-height: 96px; }
+.composer .composer-input { min-height: 48px; }
+
+/* Mobile-only helpers stay out of the way on larger screens. */
+.hero p.hero-trustline,
+.filters-jump,
+.peek-label,
+.more-numbers-toggle { display: none; }
+.toolbar-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+
+@media (max-width: 700px) {
+  main { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+
+  /* Header: keep the search but make its button icon-only, and give every
+     icon a finger-sized target. */
+  .searchbar button { padding: 0 14px; }
+  .searchbar button span { display: none; }
+  .icon-btn { width: 40px; height: 40px; }
+  .profile-trigger { min-height: 40px; }
+  /* On phones the search bar drops to its own row, so the account actions go
+     back to the right edge. The dropdown then opens under the trigger with
+     room on both sides. */
+  .searchbar + .headactions { margin-left: auto; }
+
+  /* Hero: drop the three-row trust card from the first screen. One short
+     line keeps the key promise and the listings move up. */
+  .hero { padding: 18px 16px; gap: 14px; }
+  .hero h1 { font-size: 23px; }
+  .hero p {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .hero-actions { margin-top: 16px; }
+  .trustcard { display: none; }
+  .hero p.hero-trustline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 14px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .hero p.hero-trustline svg { color: var(--brand); flex: none; margin-top: 1px; }
+
+  /* Marketplace toolbar: a direct way to reach the filters at the bottom. */
+  .toolbar-tools { width: 100%; justify-content: space-between; }
+  .toolbar form { width: auto; }
+  .filters-jump { display: inline-flex; }
+  .filters { scroll-margin-top: 92px; }
+
+  /* Product cards: photo, price, name and place. The seller line lives on
+     the item page, so it no longer doubles the card height. */
+  .product .pfoot { display: none; }
+  .pbody { gap: 4px; padding: 10px 10px 11px; }
+  .product .photo-badge { left: 7px; top: 7px; padding: 1px 6px; font-size: 9px; }
+
+  /* Larger taps without changing the look. */
+  .btn { height: 38px; }
+  .btn.small { height: 32px; }
+  .chip { height: 34px; }
+
+  /* Dashboard numbers: four at a time, the rest behind one tap. */
+  .more-numbers-toggle {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .statgrid-extra { display: none; }
+  .more-numbers-toggle:checked ~ .statgrid-extra { display: grid; }
+  .peek-label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 34px;
+    margin-bottom: 20px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--brand-strong);
+    cursor: pointer;
+  }
+  .more-numbers-toggle:checked ~ .peek-label .peek-show { display: none; }
+  .peek-hide { display: none; }
+  .more-numbers-toggle:checked ~ .peek-label .peek-hide { display: inline; }
+
+  /* Messages: the composer stays in reach while the thread scrolls. */
+  .thread { max-height: 54dvh; }
+  .composer {
+    position: sticky;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    z-index: 6;
+    margin-top: 10px;
+    padding: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+  }
+  .composer .primary { width: 100%; height: 42px; }
+  .composer-input { max-height: 150px; }
+
+  /* Item page: fewer boxes around the first screen. */
+  .detail-aside { gap: 12px; }
+  .detailprice { font-size: 24px; margin-top: 12px; }
+  .detail-head .badge { margin-bottom: 6px; }
+  .gallery-thumbs { flex-wrap: nowrap; overflow-x: auto; }
+
+  /* Admin: stacked action forms must wrap, not push the page sideways. */
+  .admin-table td.actions { flex-wrap: wrap; }
+  .admin-action-form { width: 100%; }
+  .admin-action-form input:not([type="hidden"]) { flex: 1 1 140px; min-width: 0 !important; }
+  .admin-toolbar .admin-search input { font-size: 16px; }
+
+  /* Settings: related panels read as one group. */
+  .dash-rail .panel { margin-bottom: 0; }
+}
+
+@media (max-width: 380px) {
+  .hero h1 { font-size: 21px; }
+  .statgrid { gap: 8px; }
+  .stat { padding: 12px 11px; }
+  .stat small { font-size: 10px; letter-spacing: 0.04em; }
+  .stat strong { font-size: 19px; }
+}

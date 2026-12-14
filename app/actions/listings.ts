@@ -75,19 +75,39 @@ export async function createListingAction(_prev: ListingState, formData: FormDat
   // The category must be one the admin shows for new listings.
   if (!(await isUsableCategory(parsed.data.category))) return { error: "Choose an available category. That one is no longer offered." };
 
-  const files = formData.getAll("images").filter((f): f is File => f instanceof File && f.size > 0);
+  // Photos arrive two ways: keys from the browser uploader (with a real
+  // progress bar) or files sent with the form. Keys must belong to this user.
+  const sentKeys = formData
+    .getAll("imageKeys")
+    .map((value) => String(value).trim())
+    .filter(Boolean);
+  if (sentKeys.length > 4) return { error: "You can upload up to 4 photos." };
+  const ownKey = new RegExp(`^listings/${user.id}/[0-9a-f-]{36}\\.(jpg|png|webp)$`);
+  for (const key of sentKeys) {
+    if (!ownKey.test(key)) {
+      return { error: "The photos did not match your account. Upload them again." };
+    }
+  }
+
+  const files = sentKeys.length
+    ? []
+    : formData.getAll("images").filter((f): f is File => f instanceof File && f.size > 0);
   if (files.length > 4) return { error: "You can upload up to 4 photos." };
 
   const id = newId();
-  const uploadedKeys: string[] = [];
+  const uploadedKeys: string[] = [...sentKeys];
+  // Photos already in the bucket stay if the form fails, so a second try works.
+  const createdKeys: string[] = [];
 
   // Upload the files first, then write the listing and its photo rows together.
   try {
     for (const file of files) {
-      uploadedKeys.push(await putObject("listings", file, user.id));
+      const key = await putObject("listings", file, user.id);
+      createdKeys.push(key);
+      uploadedKeys.push(key);
     }
   } catch (err) {
-    for (const key of uploadedKeys) await deleteObject(key);
+    for (const key of createdKeys) await deleteObject(key);
     console.error("[listing upload] failed", err);
     if (err instanceof UploadError) return { error: err.message };
     return { error: "The photo upload failed. Try again." };
@@ -120,7 +140,7 @@ export async function createListingAction(_prev: ListingState, formData: FormDat
       }
     });
   } catch (err) {
-    for (const key of uploadedKeys) await deleteObject(key);
+    for (const key of createdKeys) await deleteObject(key);
     console.error("[listing create] failed", err);
     return { error: "The listing could not be saved. Try again." };
   }

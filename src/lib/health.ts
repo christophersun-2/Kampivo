@@ -19,8 +19,38 @@ export async function checkDatabase(): Promise<Check> {
   }
 }
 
-/** The local file folder must exist and be writable. */
+/**
+ * The bucket must answer. With the local driver, the folder must exist and be
+ * writable.
+ */
 export async function checkStorage(): Promise<Check> {
+  if (process.env.STORAGE_DRIVER?.trim().toLowerCase() === "s3") {
+    try {
+      const storage = await import("./storage");
+      const missing = storage.missingStorageSettings();
+      if (missing.length > 0) {
+        console.error("[health] storage settings are empty:", missing.join(", "));
+        return "error";
+      }
+      const { HeadBucketCommand, S3Client } = await import("@aws-sdk/client-s3");
+      const account = (process.env.R2_ACCOUNT_ID || "").trim();
+      const client = new S3Client({
+        region: "auto",
+        endpoint: (process.env.R2_ENDPOINT || "").trim() || `https://${account}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: (process.env.R2_ACCESS_KEY_ID || "").trim(),
+          secretAccessKey: (process.env.R2_SECRET_ACCESS_KEY || "").trim(),
+        },
+      });
+      await client.send(
+        new HeadBucketCommand({ Bucket: (process.env.R2_BUCKET || "").trim() }),
+      );
+      return "ok";
+    } catch (error) {
+      console.error("[health] bucket check failed", error);
+      return "error";
+    }
+  }
   try {
     const { writeFile, unlink, mkdir } = await import("node:fs/promises");
     const { join } = await import("node:path");

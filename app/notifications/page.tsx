@@ -7,6 +7,7 @@ import { notifications } from "@/src/db/schema";
 import { getCurrentUser } from "@/src/lib/auth";
 import { markAllNotificationsReadAction, markNotificationReadAction } from "@/app/actions/notifications";
 import { Crumb, EmptyState } from "@/components/ui";
+import { SubmitButton } from "@/components/SubmitButton";
 import { BellIcon } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Notifications" };
@@ -42,9 +43,7 @@ export default async function NotificationsPage() {
         {unread > 0 && (
           <div className="page-actions">
             <form action={markAllNotificationsReadAction}>
-              <button className="btn" type="submit">
-                Mark all as read
-              </button>
+              <SubmitButton pendingLabel="Marking…">Mark all as read</SubmitButton>
             </form>
           </div>
         )}
@@ -86,9 +85,9 @@ export default async function NotificationsPage() {
                   {!note.readAt && (
                     <form action={markNotificationReadAction}>
                       <input type="hidden" name="id" value={note.id} />
-                      <button className="btn small ghost" type="submit">
+                      <SubmitButton className="btn small ghost" pendingLabel="Marking…">
                         Mark read
-                      </button>
+                      </SubmitButton>
                     </form>
                   )}
                 </div>

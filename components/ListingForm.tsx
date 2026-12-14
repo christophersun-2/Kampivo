@@ -1,14 +1,16 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
 import { createListingAction, type ListingState } from "@/app/actions/listings";
 import { CONDITION_LABELS } from "@/src/lib/format";
 import type { CategoryOption } from "@/components/ListingCard";
 import { Alert } from "@/components/ui";
+import { PhotoUploader } from "@/components/PhotoUploader";
 
 export function ListingForm({ categories }: { categories: CategoryOption[] }) {
   const [state, submit, pending] = useActionState<ListingState, FormData>(createListingAction, {});
+  const [uploading, setUploading] = useState(false);
 
   return (
     <form action={submit} className="panel form-card">
@@ -143,22 +145,13 @@ export function ListingForm({ categories }: { categories: CategoryOption[] }) {
           <label htmlFor="images" className="sr-only">
             Photos
           </label>
-          <div className="filefield">
-            <input
-              id="images"
-              name="images"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              multiple
-            />
-          </div>
-          <span className="hint">JPG, PNG or WebP. 6 MB maximum per photo.</span>
+          <PhotoUploader onBusy={setUploading} />
         </div>
       </div>
 
       <div className="form-foot">
-        <button className="primary" type="submit" disabled={pending}>
-          {pending ? "Sending…" : "Send for review"}
+        <button className="primary" type="submit" disabled={pending || uploading}>
+          {uploading ? "Uploading photos…" : pending ? "Sending…" : "Send for review"}
         </button>
         <Link className="btn" href="/dashboard">
           Cancel

@@ -2,7 +2,11 @@ import { and, count, desc, eq, ilike, or, type SQL } from "drizzle-orm";
 import { db } from "@/src/lib/db";
 import { escapeLike } from "@/src/lib/format";
 import { campuses, users } from "@/src/db/schema";
-import { toggleUserStatusAction, warnSellerAction } from "@/app/actions/admin";
+import {
+  deleteUserAccountAction,
+  toggleUserStatusAction,
+  warnSellerAction,
+} from "@/app/actions/admin";
 import { ActionForm } from "@/components/admin/ActionForm";
 import { AdminPager } from "@/components/admin/AdminPager";
 import { AdminToolbar } from "@/components/admin/AdminToolbar";
@@ -198,10 +202,33 @@ export async function UsersSection({ sp, currentUserId }: { sp: SearchParams; cu
                           />
                         )}
                         {!isAdminAccount && !isSelf && (
-                          <ActionForm action={warnSellerAction} fields={{ userId: row.id }} label="Warn" align="start">
-                            <input name="reason" placeholder="Warning reason (10+ characters)" required minLength={10} maxLength={500} aria-label={`Warning reason for ${row.fullName}`} style={{ minWidth: 200 }} />
-                            <input name="note" placeholder="Optional note" maxLength={500} aria-label="Optional note" />
-                          </ActionForm>
+                          <>
+                            <ActionForm action={warnSellerAction} fields={{ userId: row.id }} label="Warn" align="start">
+                              <input name="reason" placeholder="Warning reason (10+ characters)" required minLength={10} maxLength={500} aria-label={`Warning reason for ${row.fullName}`} style={{ minWidth: 200 }} />
+                              <input name="note" placeholder="Optional note" maxLength={500} aria-label="Optional note" />
+                            </ActionForm>
+                            <ActionForm
+                              action={deleteUserAccountAction}
+                              fields={{ id: row.id }}
+                              label="Delete"
+                              align="start"
+                              confirm={{
+                                title: "Delete this account?",
+                                body: `${row.fullName} (${row.email}), their listings, photos, chats and Student ID are removed at once. The email, phone and Student ID stay blocked for 30 days. This cannot be undone.`,
+                                confirmLabel: "Delete account",
+                              }}
+                            >
+                              <input
+                                name="reason"
+                                placeholder="Reason (10+ characters, goes to the audit log)"
+                                required
+                                minLength={10}
+                                maxLength={500}
+                                aria-label={`Deletion reason for ${row.fullName}`}
+                                style={{ minWidth: 200 }}
+                              />
+                            </ActionForm>
+                          </>
                         )}
                       </td>
                     </tr>

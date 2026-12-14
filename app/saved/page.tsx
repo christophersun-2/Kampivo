@@ -8,6 +8,7 @@ import { getCurrentUser } from "@/src/lib/auth";
 import { toggleFavoriteAction } from "@/app/actions/favorites";
 import { ListingCard, type CardListing } from "@/components/ListingCard";
 import { Crumb, EmptyState } from "@/components/ui";
+import { SubmitButton } from "@/components/SubmitButton";
 import { HeartIcon } from "@/components/icons";
 import type { ConditionKey } from "@/src/lib/format";
 
@@ -100,11 +101,16 @@ export default async function SavedPage() {
                 <ListingCard listing={card} />
                 <div className="saved-foot">
                   {row.status !== "ACTIVE" && <span className="badge outline">{row.status.toLowerCase()}</span>}
-                  <form action={toggleFavoriteAction}>
+                  <form
+                    action={async (formData: FormData) => {
+                      "use server";
+                      await toggleFavoriteAction({}, formData);
+                    }}
+                  >
                     <input type="hidden" name="listingId" value={row.id} />
-                    <button className="btn small" type="submit">
+                    <SubmitButton className="btn small" pendingLabel="Removing…">
                       Remove
-                    </button>
+                    </SubmitButton>
                   </form>
                 </div>
               </div>

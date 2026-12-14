@@ -2,7 +2,18 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  autoUpdate,
+  flip,
+  offset,
+  shift,
+  size,
+  useClick,
+  useDismiss,
+  useFloating,
+  useInteractions,
+} from "@floating-ui/react";
 import { logoutAction } from "@/app/actions/auth";
 import {
   BellIcon,
@@ -48,7 +59,36 @@ export function SiteHeader({
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState(params.get("q") ?? "");
-  const navRef = useRef<HTMLDivElement>(null);
+
+  // The account menu keeps itself inside the viewport. Floating UI measures the
+  // free space around the trigger, flips the menu above it when the space below
+  // is too small, shifts it sideways to stay off the screen edges, and caps its
+  // height so a long menu scrolls inside instead of running off the page.
+  const { refs, floatingStyles, context } = useFloating({
+    open: menuOpen,
+    onOpenChange: setMenuOpen,
+    placement: "bottom-end",
+    strategy: "fixed",
+    middleware: [
+      offset(8),
+      flip({ padding: 12 }),
+      shift({ padding: 12 }),
+      size({
+        padding: 12,
+        apply({ availableHeight, availableWidth, elements }) {
+          Object.assign(elements.floating.style, {
+            maxHeight: `${Math.max(0, Math.floor(availableHeight))}px`,
+            maxWidth: `${Math.max(0, Math.floor(availableWidth))}px`,
+          });
+        },
+      }),
+    ],
+    whileElementsMounted: autoUpdate,
+  });
+  const { getReferenceProps, getFloatingProps } = useInteractions([
+    useClick(context),
+    useDismiss(context),
+  ]);
 
   const showSearch = pathname === "/";
   const isAdminUser = user?.role === "ADMIN";
@@ -59,21 +99,6 @@ export function SiteHeader({
   useEffect(() => {
     setMenuOpen(false);
   }, [pathname]);
-
-  useEffect(() => {
-    function onClick(event: MouseEvent) {
-      if (!navRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setMenuOpen(false);
-    }
-    document.addEventListener("click", onClick);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("click", onClick);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
 
   function submitSearch(event: React.FormEvent) {
     event.preventDefault();
@@ -145,14 +170,15 @@ export function SiteHeader({
             </>
           )}
 
-          <div className="profile-nav" ref={navRef}>
+          <div className="profile-nav">
             <button
               type="button"
               className="profile-trigger"
-              aria-expanded={menuOpen}
               aria-haspopup="menu"
               aria-controls="account-menu"
-              onClick={() => setMenuOpen((open) => !open)}
+              ref={refs.setReference}
+              {...getReferenceProps()}
+              aria-expanded={menuOpen}
             >
               <span className="profile-name">
                 {user ? user.fullName.trim().split(/\s+/)[0] : "Sign in"}
@@ -161,7 +187,21 @@ export function SiteHeader({
             </button>
 
             {menuOpen && (
-              <div className="profile-menu" id="account-menu">
+              <div
+                className="profile-menu"
+                id="account-menu"
+                ref={refs.setFloating}
+                style={floatingStyles}
+                {...getFloatingProps({
+                  // Escape closes the menu and puts focus back on the button, so
+                  // keyboard users are not dropped at the top of the page.
+                  onKeyDown(event: React.KeyboardEvent) {
+                    if (event.key === "Escape") {
+                      (refs.domReference.current as HTMLElement | null)?.focus();
+                    }
+                  },
+                })}
+              >
                 <div className="profile-menu-head">
                   <b>{user ? user.fullName : "Welcome to Kampivo"}</b>
                   <small>{accountState}</small>

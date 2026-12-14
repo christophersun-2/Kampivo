@@ -8,6 +8,7 @@ import { campuses, listingImages, listings, users, userSearches } from "@/src/db
 import { getCurrentUser } from "@/src/lib/auth";
 import { ListingCard, type CardListing } from "@/components/ListingCard";
 import { SortSelect } from "@/components/SortSelect";
+import { WelcomeIntro } from "@/components/WelcomeIntro";
 import { EmptyState } from "@/components/ui";
 import {
   CloseIcon,
@@ -221,6 +222,8 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
 
   const firstShown = totalMatches === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
   const lastShown = (currentPage - 1) * PAGE_SIZE + cards.length;
+  // Tell a plain empty marketplace apart from a search that found nothing.
+  const hasFilters = Boolean(q || knownCategory || isCondition(condition) || selectedCampus || min || max);
 
   const chips = [
     category ? { label: categoryLabelFor(category, categoryLabels), key: "category" } : null,
@@ -251,6 +254,8 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
 
   return (
     <div>
+      <WelcomeIntro signedIn={!!user} />
+
       <section className="hero">
         <div className="hero-copy">
           <span className="eyebrow">
@@ -273,6 +278,10 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
               Browse listings
             </Link>
           </div>
+          <p className="hero-trustline">
+            <ShieldIcon size={14} />
+            Student IDs are checked before a seller can post.
+          </p>
         </div>
 
         <div className="trustcard">
@@ -333,7 +342,13 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
             {totalMatches} {totalMatches === 1 ? "listing" : "listings"}
           </span>
         </div>
-        <SortSelect value={sort} />
+        <div className="toolbar-tools">
+          <a className="btn small filters-jump" href="#filters">
+            <FilterIcon size={13} />
+            Filters
+          </a>
+          <SortSelect value={sort} />
+        </div>
       </div>
 
       {chips.length > 0 && (
@@ -352,7 +367,7 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
       )}
 
       <div className="layout">
-        <aside className="filters" aria-label="Filter listings">
+        <aside className="filters" id="filters" aria-label="Filter listings">
           <div className="filters-head">
             <h2>
               <FilterIcon size={13} /> Filters
@@ -463,7 +478,7 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
                 <ListingCard key={listing.id} listing={listing} />
               ))}
             </div>
-          ) : (
+          ) : hasFilters ? (
             <EmptyState
               icon={<FilterIcon />}
               title="No listings match these filters"
@@ -471,6 +486,17 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
               action={
                 <Link className="btn" href="/">
                   Clear all filters
+                </Link>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={<StoreIcon />}
+              title="No listings yet"
+              description="Nothing is for sale on your campus yet. Post the first item, or come back soon. A Student ID check takes about one working day."
+              action={
+                <Link className="primary" href={canSell ? "/sell" : "/account"}>
+                  {canSell ? "Post the first listing" : "Start selling"}
                 </Link>
               }
             />

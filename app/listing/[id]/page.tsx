@@ -7,12 +7,13 @@ import { db } from "@/src/lib/db";
 import { campuses, favorites, listingImages, listings, listingViews, users } from "@/src/db/schema";
 import { getCurrentUser, isAdmin } from "@/src/lib/auth";
 import { startConversationAction } from "@/app/actions/messages";
-import { toggleFavoriteAction } from "@/app/actions/favorites";
+import { FavoriteButton } from "@/components/FavoriteButton";
 import { ReportForm } from "@/components/ReportForm";
 import { ListingCard, type CardListing } from "@/components/ListingCard";
 import { ListingGallery } from "@/components/ListingGallery";
 import { Alert, Crumb } from "@/components/ui";
-import { CheckIcon, ClockIcon, HeartIcon, MessageIcon, PhoneIcon, ShieldIcon } from "@/components/icons";
+import { SubmitButton } from "@/components/SubmitButton";
+import { CheckIcon, ClockIcon, MessageIcon, PhoneIcon, ShieldIcon } from "@/components/icons";
 import { newId } from "@/src/lib/crypto";
 import {
   categoryLabelFor,
@@ -293,10 +294,10 @@ export default async function ListingPage({ params }: PageProps) {
                   <p>Send a message or call to agree the price and a meeting point on campus.</p>
                   <form action={startConversationAction} style={{ marginBottom: 10 }}>
                     <input type="hidden" name="listingId" value={row.listing.id} />
-                    <button className="primary block" type="submit">
+                    <SubmitButton className="primary block" pendingLabel="Opening your chat…">
                       <MessageIcon />
                       Message seller
-                    </button>
+                    </SubmitButton>
                   </form>
                   {row.sellerPhone ? (
                     <a className="phone-link" href={`tel:${row.sellerPhone}`}>
@@ -306,13 +307,7 @@ export default async function ListingPage({ params }: PageProps) {
                   ) : (
                     <p style={{ margin: 0 }}>This seller has no phone number on file.</p>
                   )}
-                  <form action={toggleFavoriteAction} className="save-row">
-                    <input type="hidden" name="listingId" value={row.listing.id} />
-                    <button className={`btn block ${isSaved ? "saved" : ""}`} type="submit">
-                      <HeartIcon />
-                      {isSaved ? "Saved — remove from list" : "Save this item"}
-                    </button>
-                  </form>
+                  <FavoriteButton listingId={row.listing.id} saved={isSaved} />
                   <ReportForm targetType="LISTING" listingId={row.listing.id} />
                   <p className="seller-shop-link">
                     <Link href={`/shop/${row.sellerId}`}>See everything from this seller</Link>

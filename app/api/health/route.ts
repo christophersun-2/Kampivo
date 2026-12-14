@@ -16,7 +16,8 @@ export async function GET() {
     checkCleanup(),
   ]);
 
-  const ok = database === "ok" && cleanup !== "error";
+  // Files in a broken bucket break every photo and avatar, so it counts too.
+  const ok = database === "ok" && cleanup !== "error" && storage !== "error";
   return Response.json(
     {
       status: ok ? "ok" : "error",

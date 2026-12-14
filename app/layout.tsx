@@ -7,6 +7,8 @@ import { conversations, messages, notifications } from "@/src/db/schema";
 import { getAppSettings } from "@/src/lib/settings";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
+import { Toaster } from "@/components/Toaster";
+import { TextareaGrow } from "@/components/TextareaGrow";
 
 export const metadata: Metadata = {
   title: {
@@ -75,6 +77,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         )}
         <main id="main">{children}</main>
         <SiteFooter />
+        <Toaster />
+        <TextareaGrow />
       </body>
     </html>
   );

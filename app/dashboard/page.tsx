@@ -246,35 +246,55 @@ export default async function DashboardPage() {
         </div>
       </div>
 
+      {/* The four numbers that matter stay on screen. The rest sit behind
+          one tap on a phone, so the dashboard does not open with a wall of
+          cards. On a desktop every card is visible. */}
+      <input
+        type="checkbox"
+        id="moreNumbers"
+        className="more-numbers-toggle"
+        aria-label="Show all account numbers"
+      />
       <div className="statgrid">
-        <StatCard label="Items viewed" value={recentViews.length} icon={<EyeIcon />} note="Last 6 items you opened" />
-        <StatCard label="Views this month" value={monthViews} icon={<EyeIcon />} note="Listings you opened in 30 days" />
         <StatCard label="Saved items" value={mySavedTotal} icon={<HeartIcon />} note="Items you saved to buy later" />
         <StatCard label="Seller chats" value={buyerConversations.length} icon={<MessageIcon />} note={`${buyerMessageRows.length} messages you sent and received`} />
-        <StatCard label="Purchases" value={myOrders.length + (myOrders.length >= 6 ? "+" : "")} icon={<TagIcon />} note={myOrders.length ? `Spent ${formatNaira(totalSpentKobo)} so far` : "No purchases yet"} />
-        {canSell && (
-          <>
-        <StatCard label="Live listings" value={activeCount} icon={<TagIcon />} note="Visible in the marketplace" />
-        <StatCard label="Total listings" value={myListings.length} icon={<GridIcon />} note="All time" />
-        <StatCard label="Listing views" value={views.toLocaleString("en-NG")} icon={<EyeIcon />} note="Across your listings" />
-        <StatCard label="Saved by buyers" value={savedCount} icon={<EyeIcon />} note="People who saved your items" />
-        <StatCard label="Buyer chats" value={leadsCount} icon={<EyeIcon />} note={`${messageRows.length} messages in total`} />
-        <StatCard
-          label="Warnings"
-          value={warningCount}
-          small
-          icon={<AlertIcon />}
-          note={warningCount === 0 ? "No warnings yet" : "See your shop page for details"}
-        />
-          </>
+        {canSell ? (
+          <StatCard label="Live listings" value={activeCount} icon={<TagIcon />} note="Visible in the marketplace" />
+        ) : (
+          <StatCard label="Purchases" value={myOrders.length + (myOrders.length >= 6 ? "+" : "")} icon={<TagIcon />} note={myOrders.length ? `Spent ${formatNaira(totalSpentKobo)} so far` : "No purchases yet"} />
         )}
-        <StatCard label="Student ID"
+        <StatCard
+          label="Student ID"
           value={verificationState.text}
           small
           icon={<ShieldIcon />}
           note={user.studentVerifiedAt ? "You can sell on campus" : canSell ? "Needed before you sell" : "Needed only to sell"}
         />
       </div>
+      <div className="statgrid statgrid-extra">
+        <StatCard label="Items viewed" value={recentViews.length} icon={<EyeIcon />} note="Last 6 items you opened" />
+        <StatCard label="Views this month" value={monthViews} icon={<EyeIcon />} note="Listings you opened in 30 days" />
+        {canSell && (
+          <>
+            <StatCard label="Purchases" value={myOrders.length + (myOrders.length >= 6 ? "+" : "")} icon={<TagIcon />} note={myOrders.length ? `Spent ${formatNaira(totalSpentKobo)} so far` : "No purchases yet"} />
+            <StatCard label="Total listings" value={myListings.length} icon={<GridIcon />} note="All time" />
+            <StatCard label="Listing views" value={views.toLocaleString("en-NG")} icon={<EyeIcon />} note="Across your listings" />
+            <StatCard label="Saved by buyers" value={savedCount} icon={<EyeIcon />} note="People who saved your items" />
+            <StatCard label="Buyer chats" value={leadsCount} icon={<EyeIcon />} note={`${messageRows.length} messages in total`} />
+            <StatCard
+              label="Warnings"
+              value={warningCount}
+              small
+              icon={<AlertIcon />}
+              note={warningCount === 0 ? "No warnings yet" : "See your shop page for details"}
+            />
+          </>
+        )}
+      </div>
+      <label className="peek-label" htmlFor="moreNumbers">
+        <span className="peek-show">Show all account numbers</span>
+        <span className="peek-hide">Show fewer numbers</span>
+      </label>
 
       <Panel
         title="Your activity as a buyer"

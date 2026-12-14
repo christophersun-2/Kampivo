@@ -29,6 +29,7 @@ import { inArray, sql } from "drizzle-orm";
 import { deleteObject } from "@/src/lib/storage";
 import { blockDeletedDetails, normalizeStudentId } from "@/src/lib/deletion";
 import { isLeakedPassword } from "@/src/lib/password-check";
+import { sendAccountDeletedEmail } from "@/src/lib/email";
 
 /** Result of an admin action, shown under the button that started it. */
 export type AdminActionState = { ok?: string; error?: string };
@@ -775,6 +776,132 @@ export async function warnSellerAction(_prev: AdminActionState, formData: FormDa
   } catch (error) { console.error("[admin] warn seller failed", error); return { error: "The warning was not saved. Try again." }; }
   revalidatePath("/admin");
   return { ok: `Warning sent to ${target.fullName}.` };
+}
+
+/* ---------------------------------------------------------------------------
+ * Delete a user account from the Users list. The admin does not wait for the
+ * student to send a request. The cleanup is the same as an approved request:
+ * live listings are removed, files go, the email, phone and Student ID stay
+ * blocked for 30 days, and the audit log keeps the record. Admin accounts,
+ * other admins and your own account are protected.
+ * ------------------------------------------------------------------------ */
+
+export async function deleteUserAccountAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const admin = await adminFor("users");
+  if (!admin) return { error: "You do not have permission to delete accounts." };
+
+  const id = String(formData.get("id") || "").trim();
+  const reason = String(formData.get("reason") || "").trim().slice(0, 500);
+  if (!id) return { error: "Choose an account first." };
+  if (id === admin.id) return { error: "You cannot delete your own account here." };
+  if (reason.length < 10) {
+    return { error: "Write a reason of at least 10 characters. It goes to the audit log." };
+  }
+
+  const now = new Date();
+  const blockedUntil = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  const removedKeys: string[] = [];
+  let deletedName = "";
+  let deletedEmail = "";
+
+  try {
+    await db.transaction(async (tx) => {
+      const rows = await tx
+        .select({
+          id: users.id,
+          email: users.email,
+          fullName: users.fullName,
+          phone: users.phone,
+          role: users.role,
+          adminRole: users.adminRole,
+          studentIdNumber: users.studentIdNumber,
+          avatarKey: users.avatarKey,
+        })
+        .from(users)
+        .where(eq(users.id, id))
+        .limit(1);
+      const target = rows[0];
+      if (!target) throw new Error("ACCOUNT_GONE");
+      if (target.role === "ADMIN" || target.adminRole) throw new Error("ADMIN_ACCOUNT");
+
+      // Block reuse of the same details for 30 days before the row goes.
+      await blockDeletedDetails(tx, target.email, target.phone, target.studentIdNumber, blockedUntil);
+
+      // Live listings go first. The user delete then cascades to images,
+      // chats, notifications, warnings and any open deletion request.
+      await tx
+        .update(listings)
+        .set({ status: "REMOVED", updatedAt: now })
+        .where(
+          and(
+            eq(listings.sellerId, target.id),
+            inArray(listings.status, [...SELLER_LISTING_STATUSES]),
+          ),
+        );
+
+      const imageRows = await tx
+        .select({ objectKey: listingImages.objectKey })
+        .from(listingImages)
+        .innerJoin(listings, eq(listingImages.listingId, listings.id))
+        .where(eq(listings.sellerId, target.id));
+      removedKeys.push(...imageRows.map((r) => r.objectKey));
+      const docRows = await tx
+        .select({ documentKey: studentVerifications.documentKey })
+        .from(studentVerifications)
+        .where(eq(studentVerifications.userId, target.id));
+      removedKeys.push(...docRows.map((r) => r.documentKey));
+      if (target.avatarKey) removedKeys.push(target.avatarKey);
+
+      // The audit row goes in before the delete, so the record survives.
+      await tx.insert(adminAuditLog).values({
+        id: newId(),
+        actorId: admin.id,
+        action: "Delete user account",
+        targetType: "user",
+        targetId: target.id,
+        meta: {
+          email: target.email,
+          fullName: target.fullName,
+          phone: target.phone,
+          studentIdNumber: target.studentIdNumber,
+          blockedUntil: blockedUntil.toISOString(),
+          reason,
+        },
+      });
+
+      await tx.delete(users).where(eq(users.id, target.id));
+      deletedName = target.fullName;
+      deletedEmail = target.email;
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "ACCOUNT_GONE") return { error: "That account no longer exists." };
+    if (message === "ADMIN_ACCOUNT") {
+      return { error: "Admin accounts cannot be deleted here. Use the Admins section." };
+    }
+    console.error("[admin] delete user failed", error);
+    return { error: "The account was not deleted. Try again." };
+  }
+
+  // Files go after the transaction commits. A missing file is fine.
+  for (const key of removedKeys) {
+    await deleteObject(key);
+  }
+
+  // Tell the person. This is skipped and logged when mail is not set up,
+  // so the account is still deleted.
+  if (deletedEmail) {
+    await sendAccountDeletedEmail({ to: deletedEmail, fullName: deletedName });
+  }
+
+  revalidatePath("/admin");
+  revalidatePath("/");
+  return {
+    ok: `${deletedName} and their data were removed. The email, phone and Student ID stay blocked for 30 days.`,
+  };
 }
 
 export async function bulkReviewListingsAction(_prev: AdminActionState, formData: FormData): Promise<AdminActionState> {
