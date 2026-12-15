@@ -21,6 +21,7 @@ import {
   type SearchParams,
 } from "@/app/admin/_lib/query";
 import { statusClass, statusText } from "@/app/admin/_lib/status";
+import { parseRiskFlags } from "@/src/lib/moderation";
 
 const LISTING_STATUSES = ["PENDING", "ACTIVE", "PAUSED", "SOLD", "REMOVED", "REJECTED", "EXPIRED"] as const;
 const SORTS = ["newest", "price-high", "price-low"] as const;
@@ -75,6 +76,7 @@ export async function ListingsSection({ sp }: { sp: SearchParams }) {
       category: listings.category,
       status: listings.status,
       createdAt: listings.createdAt,
+      riskFlags: listings.riskFlags,
       seller: users.fullName,
       sellerEmail: users.email,
       campusName: campuses.name,
@@ -200,6 +202,13 @@ export async function ListingsSection({ sp }: { sp: SearchParams }) {
                           {row.campusName ? ` · ${row.campusName}` : ""} ·{" "}
                           {row.createdAt.toLocaleDateString("en-NG")}
                         </small>
+                        {parseRiskFlags(row.riskFlags).length > 0 && (
+                          <small className="wrap-text">
+                            <span className="badge warn">
+                              Scam phrases: {parseRiskFlags(row.riskFlags).join(", ")}
+                            </span>
+                          </small>
+                        )}
                       </div>
                     </td>
                     <td data-label="Seller">

@@ -85,6 +85,34 @@ export async function checkScanner(): Promise<Check> {
 }
 
 /**
+ * Async scan queue: a job that waits more than 30 minutes means the worker
+ * stopped. No scan jobs at all means async scanning has not been used yet.
+ */
+export async function checkScanQueue(): Promise<Check> {
+  try {
+    const { db } = await import("./db");
+    const { and, eq, lt, or } = await import("drizzle-orm");
+    const { scanJobs } = await import("@/src/db/schema");
+    const stuck = await db
+      .select({ id: scanJobs.id })
+      .from(scanJobs)
+      .where(
+        and(
+          or(eq(scanJobs.status, "PENDING"), eq(scanJobs.status, "PROCESSING")),
+          lt(scanJobs.updatedAt, new Date(Date.now() - 30 * 60 * 1000)),
+        ),
+      )
+      .limit(1);
+    if (stuck.length > 0) return "error";
+    const any = await db.select({ id: scanJobs.id }).from(scanJobs).limit(1);
+    return any.length > 0 ? "ok" : "skipped";
+  } catch (error) {
+    console.error("[health] scan queue check failed", error);
+    return "error";
+  }
+}
+
+/**
  * The last good cleanup run must be less than 26 hours old.
  * No run yet means the job is not set up here, so it is "skipped".
  */

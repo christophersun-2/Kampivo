@@ -24,6 +24,8 @@ import { AppSettingsSection } from "@/app/admin/_sections/AppSettings";
 import { AuditSection } from "@/app/admin/_sections/Audit";
 import { DiagnosticsSection } from "@/app/admin/_sections/Diagnostics";
 import { SecuritySection } from "@/app/admin/_sections/Security";
+import { SessionsSection } from "@/app/admin/_sections/Sessions";
+import { LimitsSection } from "@/app/admin/_sections/Limits";
 
 export const metadata: Metadata = { title: "Admin" };
 
@@ -107,6 +109,8 @@ export default async function AdminPage({
           {tab === "audit" && <AuditSection sp={sp} />}
           {tab === "diagnostics" && <DiagnosticsSection sp={sp} />}
           {tab === "security" && <SecuritySection currentUserId={user.id} />}
+          {tab === "sessions" && <SessionsSection sp={sp} />}
+          {tab === "limits" && <LimitsSection sp={sp} />}
         </div>
       </div>
     </div>

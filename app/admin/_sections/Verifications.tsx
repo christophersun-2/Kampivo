@@ -68,9 +68,11 @@ export async function VerificationsSection({ sp }: { sp: SearchParams }) {
       submittedAt: studentVerifications.submittedAt,
       reviewedAt: studentVerifications.reviewedAt,
       reviewNote: studentVerifications.reviewNote,
+      documentDeletedAt: studentVerifications.documentDeletedAt,
       userName: users.fullName,
       userEmail: users.email,
       userPhone: users.phone,
+      studentVerificationExpiresAt: users.studentVerificationExpiresAt,
       campusName: campuses.name,
       reviewerName: reviewer.fullName,
     })
@@ -246,6 +248,20 @@ export async function VerificationsSection({ sp }: { sp: SearchParams }) {
                           {row.reviewedAt ? row.reviewedAt.toLocaleDateString("en-NG") : "—"}
                         </small>
                       </div>
+                      {row.documentDeletedAt && (
+                        <div>
+                          <small>ID file deleted after the decision</small>
+                        </div>
+                      )}
+                      {row.status === "APPROVED" && row.studentVerificationExpiresAt && (
+                        <div>
+                          <small>
+                            {row.studentVerificationExpiresAt.getTime() > Date.now()
+                              ? `Yearly check until ${row.studentVerificationExpiresAt.toLocaleDateString("en-NG")}`
+                              : "Yearly check ended"}
+                          </small>
+                        </div>
+                      )}
                     </td>
                     <td data-label="Reviewer">
                       <small>{row.reviewerName ?? "—"}</small>

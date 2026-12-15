@@ -17,6 +17,8 @@ const ICONS: Record<AdminTab, React.ReactNode> = {
   announcements: <MegaphoneIcon />,
   settings: <SettingsIcon />,
   audit: <ClockIcon />,
+  sessions: <UsersIcon />,
+  limits: <AlertIcon />,
   diagnostics: <AlertIcon />,
   security: <ShieldPlainIcon />,
 };
@@ -35,6 +37,8 @@ export const TAB_LABELS: Record<AdminTab, string> = {
   announcements: "Announcements",
   settings: "Settings",
   audit: "Audit log",
+  sessions: "Sign-ins",
+  limits: "Attempt limits",
   diagnostics: "Errors",
   security: "Security",
 };

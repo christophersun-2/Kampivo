@@ -11,7 +11,8 @@ import { hashToken, newId, newSessionToken } from "./crypto";
  * The same 6-digit codes as Google Authenticator, Authy, 1Password and others.
  * A password alone never opens an admin session when two-step is on.
  */
-export const TWO_FACTOR_COOKIE = "kampivo_2fa";
+export const TWO_FACTOR_COOKIE =
+  process.env.NODE_ENV === "production" ? "__Host-kampivo_2fa" : "kampivo_2fa";
 const CHALLENGE_MINUTES = 10;
 const ISSUER = "Kampivo";
 

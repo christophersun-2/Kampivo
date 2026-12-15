@@ -9,6 +9,7 @@ import { AdminPager } from "@/components/admin/AdminPager";
 import { AdminToolbar } from "@/components/admin/AdminToolbar";
 import { EmptyState } from "@/components/ui";
 import { StoreIcon } from "@/components/icons";
+import { verificationIsCurrent } from "@/src/lib/verification";
 import {
   PAGE_SIZE,
   clampPage,
@@ -52,6 +53,7 @@ export async function ShopsSection({ sp }: { sp: SearchParams }) {
       email: users.email,
       status: users.status,
       verifiedAt: users.studentVerifiedAt,
+      verificationExpiresAt: users.studentVerificationExpiresAt,
       shopName: users.shopName,
       bio: users.bio,
       shopLocation: users.shopLocation,
@@ -160,7 +162,11 @@ export async function ShopsSection({ sp }: { sp: SearchParams }) {
                           <small className="wrap-text">{row.email}</small>
                           <small className="wrap-text">
                             {row.campusName ?? "No university"}
-                            {row.verifiedAt ? " · ID verified" : " · ID not verified"}
+                            {verificationIsCurrent(row.verifiedAt, row.verificationExpiresAt)
+                              ? " · ID verified"
+                              : row.verifiedAt
+                                ? " · ID check ended"
+                                : " · ID not verified"}
                             {row.status === "SUSPENDED" ? " · Suspended" : ""}
                           </small>
                           <small><Link href={`/shop/${row.id}`} target="_blank" rel="noreferrer">View public shop →</Link></small>

@@ -9,6 +9,7 @@ import { getCurrentUser, isAdmin } from "@/src/lib/auth";
 import { startConversationAction } from "@/app/actions/messages";
 import { FavoriteButton } from "@/components/FavoriteButton";
 import { ReportForm } from "@/components/ReportForm";
+import { SafetyTips } from "@/components/SafetyTips";
 import { ListingCard, type CardListing } from "@/components/ListingCard";
 import { ListingGallery } from "@/components/ListingGallery";
 import { Alert, Crumb } from "@/components/ui";
@@ -22,6 +23,7 @@ import {
   type ConditionKey,
 } from "@/src/lib/format";
 import { getCategoryLabels } from "@/src/lib/categories";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 type PageProps = { params: Promise<{ id: string }> };
 
@@ -33,6 +35,7 @@ async function findListing(id: string) {
       sellerId: users.id,
       sellerPhone: users.phone,
       sellerVerifiedAt: users.studentVerifiedAt,
+      sellerVerificationExpiresAt: users.studentVerificationExpiresAt,
       campusName: campuses.name,
       campusInstitution: campuses.institution,
     })
@@ -123,6 +126,7 @@ export default async function ListingPage({ params }: PageProps) {
         location: listings.location,
         sellerName: users.fullName,
         sellerVerifiedAt: users.studentVerifiedAt,
+        sellerVerificationExpiresAt: users.studentVerificationExpiresAt,
         campusName: campuses.name,
       })
       .from(listings)
@@ -259,7 +263,7 @@ export default async function ListingPage({ params }: PageProps) {
                   <Link href={`/shop/${row.sellerId}`}>{row.sellerName}</Link>
                 </b>
                 <small>
-                  {row.sellerVerifiedAt ? (
+                  {verificationIsCurrent(row.sellerVerifiedAt, row.sellerVerificationExpiresAt) ? (
                     <span className="verified-tick">
                       <CheckIcon />
                       Student ID verified
@@ -326,6 +330,8 @@ export default async function ListingPage({ params }: PageProps) {
             </div>
           )}
 
+          <SafetyTips />
+
           <Alert tone="info">
             <b>Before you meet.</b> Agree the price first, meet in a public place on campus, and
             inspect the item before you pay. Online payment is not available yet, so pay the seller
@@ -364,7 +370,7 @@ export default async function ListingPage({ params }: PageProps) {
                   condition: item.condition as ConditionKey,
                   location: item.location,
                   sellerName: item.sellerName,
-                  sellerVerified: !!item.sellerVerifiedAt,
+                  sellerVerified: verificationIsCurrent(item.sellerVerifiedAt, item.sellerVerificationExpiresAt),
                   campusName: item.campusName,
                   imageKey: firstImage.get(item.id) ?? null,
                 }}

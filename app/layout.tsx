@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/src/lib/auth";
 import { db } from "@/src/lib/db";
 import { conversations, messages, notifications } from "@/src/db/schema";
 import { getAppSettings } from "@/src/lib/settings";
+import { verificationIsCurrent } from "@/src/lib/verification";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { Toaster } from "@/components/Toaster";
@@ -19,8 +20,17 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const user = await getCurrentUser();
-  const appSettings = await getAppSettings();
+  // The shell must still show when the database is down. A database that
+  // cannot answer is named once in the log; the visitor sees the page (or
+  // its error screen), never a bare error with a reference number.
+  let user: Awaited<ReturnType<typeof getCurrentUser>> = null;
+  let appSettings: Awaited<ReturnType<typeof getAppSettings>> | null = null;
+  try {
+    user = await getCurrentUser();
+    appSettings = await getAppSettings();
+  } catch (error) {
+    console.error("[layout] the database could not be read", error);
+  }
 
   let unreadNotifications = 0;
   let unreadMessages = 0;
@@ -65,12 +75,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   role: user.role,
                   adminRole: user.adminRole,
                   avatarKey: user.avatarKey,
-                  verified: !!user.studentVerifiedAt,
+                  verified: verificationIsCurrent(user.studentVerifiedAt, user.studentVerificationExpiresAt),
                 }
               : null
           }
         />
-        {appSettings.siteAnnouncement && (
+        {appSettings?.siteAnnouncement && (
           <div style={{ background: "var(--brand-strong)", color: "#fff", textAlign: "center", fontSize: 13, padding: "8px 16px" }} role="status">
             {appSettings.siteAnnouncement}
           </div>

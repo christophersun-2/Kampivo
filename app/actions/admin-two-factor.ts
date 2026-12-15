@@ -4,9 +4,10 @@ import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/src/lib/db";
 import { adminAuditLog, users } from "@/src/db/schema";
-import { adminCan, getCurrentUser, getCurrentUserSecrets } from "@/src/lib/auth";
+import { adminCan, getCurrentUser, getCurrentUserSecrets, rotateSessionToken } from "@/src/lib/auth";
 import { hashToken, newId, verifyPassword } from "@/src/lib/crypto";
 import { newTwoFactorSecret, verifyTwoFactorCode } from "@/src/lib/two-factor";
+import { rateLimit } from "@/src/lib/rate-limit";
 
 /**
  * Admin two-step sign-in (TOTP). Every admin manages their own two-step
@@ -54,6 +55,11 @@ export async function confirmTwoFactorAction(
     return { error: "Start the setup first, so we can show you a QR code." };
   }
 
+  // A wrong code is counted, so a stolen password cannot guess the 6 digits.
+  if (!(await rateLimit(`2fa-setup:${admin.id}`, 8, 10 * 60 * 1000)).ok) {
+    return { error: "Too many wrong codes. Wait a few minutes and try again." };
+  }
+
   if (!verifyTwoFactorCode(String(formData.get("code") || ""), secrets.twoFactorSecret)) {
     return { error: "That code is not correct. Wait for the next code and try again." };
   }
@@ -78,6 +84,8 @@ export async function confirmTwoFactorAction(
     return { error: "Two-step sign-in was not turned on. Try again." };
   }
 
+  // Rotate the session cookie now that the account has a new security level.
+  await rotateSessionToken();
   revalidatePath("/admin");
   return { ok: "Two-step sign-in is on. The next admin sign-in asks for a code." };
 }
@@ -91,6 +99,10 @@ export async function disableTwoFactorAction(
   const secrets = await getCurrentUserSecrets();
   if (!admin.twoFactorEnabledAt || !secrets?.twoFactorSecret) {
     return { error: "Two-step sign-in is not on for your account." };
+  }
+
+  if (!(await rateLimit(`2fa-off:${admin.id}`, 8, 10 * 60 * 1000)).ok) {
+    return { error: "Too many attempts. Wait a few minutes and try again." };
   }
 
   const password = String(formData.get("password") || "");
@@ -121,6 +133,7 @@ export async function disableTwoFactorAction(
     return { error: "Two-step sign-in was not turned off. Try again." };
   }
 
+  await rotateSessionToken();
   revalidatePath("/admin");
   return { ok: "Two-step sign-in is off. Sign-in asks for the password only." };
 }

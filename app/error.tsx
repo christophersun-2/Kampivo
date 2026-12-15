@@ -28,6 +28,18 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
     }
   }, [error]);
 
+  // On a serverless host a soft reset re-renders in the same place. If the
+  // page failed before its shell (for example the database is down), that
+  // retry fails the same way and looks like a dead button. A full reload
+  // starts the page again from the address bar, like a first visit.
+  const retry = () => {
+    try {
+      reset();
+    } catch {
+      window.location.reload();
+    }
+  };
+
   return (
     <div style={{ maxWidth: 640, margin: "24px auto 0" }}>
       <EmptyState
@@ -35,16 +47,11 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
         title="Something went wrong"
         description="The page could not load. Try again. If it keeps failing, come back in a few minutes."
         action={
-          <button className="primary" type="button" onClick={reset}>
+          <button className="primary" type="button" onClick={retry}>
             Try again
           </button>
         }
       />
-      {error.digest && (
-        <p style={{ marginTop: 12, textAlign: "center", fontSize: 13, opacity: 0.7 }}>
-          Reference: <b>{error.digest}</b>
-        </p>
-      )}
     </div>
   );
 }

@@ -12,24 +12,29 @@ import {
   listingImages,
   listings,
   notifications,
+  rateLimits,
   reports,
   sellerWarnings,
   sessions,
   studentVerifications,
   users,
 } from "@/src/db/schema";
-import { adminCan, getCurrentUser, type AdminTab, type SessionUser } from "@/src/lib/auth";
+import { adminCan, getCurrentUser, invalidateSessionCache, type AdminTab, type SessionUser } from "@/src/lib/auth";
 import { CACHE_TAGS } from "@/src/lib/cache";
 import { hashPassword, newId } from "@/src/lib/crypto";
 import { categories } from "@/src/db/schema";
 import { categoryKeyFromLabel, isKnownCategory } from "@/src/lib/categories";
 import { slugify } from "@/src/lib/universities";
 import { setAppSetting } from "@/src/lib/settings";
-import { inArray, sql } from "drizzle-orm";
+import { inArray, lt, sql } from "drizzle-orm";
 import { deleteObject } from "@/src/lib/storage";
 import { blockDeletedDetails, normalizeStudentId } from "@/src/lib/deletion";
 import { isLeakedPassword } from "@/src/lib/password-check";
 import { sendAccountDeletedEmail } from "@/src/lib/email";
+import { alertSensitiveAction } from "@/src/lib/alerts";
+import { verificationExpiryFrom } from "@/src/lib/verification";
+import { scanBlockReason } from "@/src/lib/scan-queue";
+import { notifySavedSearchesForListing } from "@/src/lib/saved-searches";
 
 /** Result of an admin action, shown under the button that started it. */
 export type AdminActionState = { ok?: string; error?: string };
@@ -40,7 +45,11 @@ export type AdminActionState = { ok?: string; error?: string };
  */
 async function adminFor(tab: AdminTab): Promise<SessionUser | null> {
   const user = await getCurrentUser();
-  return adminCan(user, tab) ? user : null;
+  if (!adminCan(user, tab)) return null;
+  // Two-step sign-in is required for every admin action. The setup actions in
+  // admin-two-factor.ts check the role only, so an admin can still turn it on.
+  if (!user?.twoFactorEnabledAt) return null;
+  return user;
 }
 
 /* ---------------------------------------------------------------------------
@@ -88,6 +97,20 @@ async function decideVerification(
 
   const now = new Date();
 
+  // An approved ID must have finished its virus scan first.
+  if (decision === "APPROVED") {
+    const docRows = await db
+      .select({ documentKey: studentVerifications.documentKey })
+      .from(studentVerifications)
+      .where(and(eq(studentVerifications.id, id), eq(studentVerifications.status, "PENDING")))
+      .limit(1);
+    const docKey = docRows[0]?.documentKey;
+    if (docKey) {
+      const blocked = await scanBlockReason([docKey]);
+      if (blocked) return { error: blocked };
+    }
+  }
+
   try {
     const decided = await db.transaction(async (tx) => {
       // The status condition lives in the UPDATE, so two admins cannot both decide.
@@ -103,6 +126,7 @@ async function decideVerification(
         .returning({
           userId: studentVerifications.userId,
           studentIdNumber: studentVerifications.studentIdNumber,
+          documentKey: studentVerifications.documentKey,
         });
 
       const row = updated[0];
@@ -111,7 +135,12 @@ async function decideVerification(
       if (decision === "APPROVED") {
         await tx
           .update(users)
-          .set({ studentVerifiedAt: now, studentIdNumber: row.studentIdNumber, updatedAt: now })
+          .set({
+            studentVerifiedAt: now,
+            studentVerificationExpiresAt: verificationExpiryFrom(now),
+            studentIdNumber: row.studentIdNumber,
+            updatedAt: now,
+          })
           .where(eq(users.id, row.userId));
       }
 
@@ -122,7 +151,7 @@ async function decideVerification(
         title: decision === "APPROVED" ? "Student ID approved" : "Student ID could not be verified",
         body:
           decision === "APPROVED"
-            ? "You can now publish listings on Kampivo."
+            ? "You can now publish listings on Kampivo. Your check is valid for one year. We will ask you to send your Student ID again then."
             : note || "Upload a clearer photo of your Student ID and try again.",
         link: "/dashboard#verification",
       });
@@ -141,6 +170,23 @@ async function decideVerification(
 
     if (!decided) {
       return { error: "Another admin already reviewed this Student ID. Reload the page." };
+    }
+
+    if (decision === "APPROVED") invalidateSessionCache(decided.userId);
+
+    // The private photo has done its job. Remove the file and keep the record,
+    // so an approved ID is not stored for ever. A file problem never undoes
+    // the decision.
+    if (decision === "APPROVED") {
+      try {
+        await deleteObject(decided.documentKey);
+        await db
+          .update(studentVerifications)
+          .set({ documentDeletedAt: new Date() })
+          .where(eq(studentVerifications.id, id));
+      } catch (error) {
+        console.error("[admin] could not remove the Student ID file", error);
+      }
     }
   } catch (error) {
     console.error("[admin] verification decision failed", error);
@@ -181,6 +227,16 @@ export async function reviewListingAction(
 
   const nextStatus = decision === "APPROVED" ? "ACTIVE" : "REJECTED";
   const now = new Date();
+
+  // An approved listing must have finished its virus scans first.
+  if (decision === "APPROVED") {
+    const imageRows = await db
+      .select({ objectKey: listingImages.objectKey })
+      .from(listingImages)
+      .where(eq(listingImages.listingId, id));
+    const blocked = await scanBlockReason(imageRows.map((row) => row.objectKey));
+    if (blocked) return { error: blocked };
+  }
 
   try {
     const decided = await db.transaction(async (tx) => {
@@ -225,6 +281,10 @@ export async function reviewListingAction(
 
     if (!decided) {
       return { error: "Another admin already reviewed this listing. Reload the page." };
+    }
+
+    if (decision === "APPROVED") {
+      await notifySavedSearchesForListing(id);
     }
 
     revalidateTag(CACHE_TAGS.listingCounts);
@@ -441,6 +501,7 @@ export async function toggleUserStatusAction(
     if (!changed) {
       return { error: "The account changed while you were working. Reload the page." };
     }
+    invalidateSessionCache(id);
   } catch (error) {
     console.error("[admin] user status change failed", error);
     return { error: "The account was not changed. Try again." };
@@ -494,6 +555,11 @@ export async function createAdminAction(_prev: AdminActionState, formData: FormD
     });
   } catch (error) { console.error("[admin] create admin failed", error); return { error: "The admin account was not created. Try again." }; }
   revalidatePath("/admin");
+  void alertSensitiveAction({
+    action: "Create admin",
+    actor: `${actor.fullName} (${actor.email})`,
+    detail: `New ${roleRaw.replace(/_/g, " ")} admin: ${fullName} <${email}>`,
+  });
   return { ok: `Admin account created for ${email} (${roleRaw.replace(/_/g, " ")}).` };
 }
 
@@ -543,6 +609,7 @@ export async function toggleAdminStatusAction(_prev: AdminActionState, formData:
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: nextStatus === "SUSPENDED" ? "Disable admin" : "Enable admin", targetType: "admin", targetId: id, meta: { email: target.email, adminRole: target.adminRole } });
     });
   } catch (error) { console.error("[admin] toggle admin failed", error); return { error: "The account was not changed. Try again." }; }
+  invalidateSessionCache(id);
   revalidatePath("/admin");
   return { ok: nextStatus === "SUSPENDED" ? `${target.fullName} is disabled and signed out.` : `${target.fullName} can sign in again.` };
 }
@@ -890,6 +957,8 @@ export async function deleteUserAccountAction(
   for (const key of removedKeys) {
     await deleteObject(key);
   }
+  // The account and its sessions are gone. Drop any short session cache now.
+  invalidateSessionCache();
 
   // Tell the person. This is skipped and logged when mail is not set up,
   // so the account is still deleted.
@@ -916,16 +985,29 @@ export async function bulkReviewListingsAction(_prev: AdminActionState, formData
   const nextStatus = decision === "APPROVED" ? "ACTIVE" : "REJECTED";
   const now = new Date();
   let changed = 0;
+  let approvedIds: string[] = [];
+  if (decision === "APPROVED") {
+    const imageRows = await db
+      .select({ objectKey: listingImages.objectKey })
+      .from(listingImages)
+      .where(inArray(listingImages.listingId, ids));
+    const blocked = await scanBlockReason(imageRows.map((row) => row.objectKey));
+    if (blocked) return { error: blocked };
+  }
   try {
     await db.transaction(async (tx) => {
       const rows = await tx.update(listings).set({ status: nextStatus, rejectionNote: decision === "REJECTED" ? note : null, reviewedById: actor.id, reviewedAt: now, updatedAt: now }).where(and(inArray(listings.id, ids), eq(listings.status, "PENDING"))).returning({ id: listings.id, title: listings.title, sellerId: listings.sellerId });
       changed = rows.length;
+      approvedIds = rows.map((row) => row.id);
       for (const row of rows) {
         await tx.insert(notifications).values({ id: newId(), userId: row.sellerId, type: "MODERATION", title: decision === "APPROVED" ? "Listing approved" : "Listing needs changes", body: decision === "APPROVED" ? `\u201c${row.title}\u201d is now live.` : `\u201c${row.title}\u201d was not approved. ${note}`, link: "/dashboard#listings" });
       }
       await tx.insert(adminAuditLog).values({ id: newId(), actorId: actor.id, action: decision === "APPROVED" ? "Bulk approve listings" : "Bulk reject listings", targetType: "listing", targetId: ids.join(","), meta: { count: changed, note: note || null } });
     });
   } catch (error) { console.error("[admin] bulk review failed", error); return { error: "The bulk decision was not saved. Try again." }; }
+  if (decision === "APPROVED") {
+    for (const listingId of approvedIds) await notifySavedSearchesForListing(listingId);
+  }
   revalidateTag(CACHE_TAGS.listingCounts);
   revalidatePath("/admin"); revalidatePath("/");
   return { ok: `${changed} listing${changed === 1 ? "" : "s"} ${decision === "APPROVED" ? "approved and live" : "rejected"}.` };
@@ -1149,6 +1231,7 @@ export async function decideDeletionAction(
   for (const key of removedKeys) {
     await deleteObject(key);
   }
+  if (decision === "APPROVED") invalidateSessionCache();
   void accountEmail;
   void blockedDetails;
   void normalizeStudentId;
@@ -1161,4 +1244,150 @@ export async function decideDeletionAction(
         ? "Account deleted. The email, phone and Student ID stay blocked for 30 days."
         : "Deletion request rejected. The student was told.",
   };
+}
+
+/* ---------------------------------------------------------------------------
+ * Sign-ins. A moderator can see every live session and end one that looks
+ * wrong. Every end is written to the audit log.
+ * ------------------------------------------------------------------------ */
+
+/**
+ * A moderator must not sign an admin out. Only a super admin may end the
+ * sign-ins of another admin account, so a lower role cannot lock the owner
+ * out of the panel.
+ */
+async function cannotEndAdminSession(actor: SessionUser, targetUserId: string): Promise<string | null> {
+  if (actor.adminRole === "SUPER_ADMIN") return null;
+  const rows = await db
+    .select({ role: users.role, adminRole: users.adminRole })
+    .from(users)
+    .where(eq(users.id, targetUserId))
+    .limit(1);
+  const target = rows[0];
+  if (target && (target.role === "ADMIN" || target.adminRole)) {
+    return "Only a super admin can end the sign-ins of an admin account.";
+  }
+  return null;
+}
+
+export async function revokeSessionAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const admin = await adminFor("sessions");
+  if (!admin) return { error: "You do not have permission to end sign-ins." };
+
+  const id = String(formData.get("id") || "").trim();
+  if (!id) return { error: "Choose a sign-in first." };
+
+  try {
+    const rows = await db
+      .select({ id: sessions.id, userId: sessions.userId, userAgent: sessions.userAgent })
+      .from(sessions)
+      .where(eq(sessions.id, id))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return { error: "That sign-in has already ended." };
+
+    const blocked = await cannotEndAdminSession(admin, row.userId);
+    if (blocked) return { error: blocked };
+
+    await db.delete(sessions).where(eq(sessions.id, id));
+    invalidateSessionCache(row.userId);
+    await db.insert(adminAuditLog).values({
+      id: newId(),
+      actorId: admin.id,
+      action: "End sign-in",
+      targetType: "session",
+      targetId: id,
+      meta: { userId: row.userId, userAgent: row.userAgent?.slice(0, 120) ?? null },
+    });
+  } catch (error) {
+    console.error("[admin] revoke session failed", error);
+    return { error: "The sign-in was not ended. Try again." };
+  }
+
+  revalidatePath("/admin");
+  return { ok: "The sign-in ended. That device is signed out." };
+}
+
+export async function revokeUserSessionsAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const admin = await adminFor("sessions");
+  if (!admin) return { error: "You do not have permission to end sign-ins." };
+
+  const userId = String(formData.get("userId") || "").trim();
+  if (!userId) return { error: "Choose an account first." };
+  if (userId === admin.id) {
+    return { error: "This is your own account. Use Sign out in the account menu." };
+  }
+
+  const blocked = await cannotEndAdminSession(admin, userId);
+  if (blocked) return { error: blocked };
+
+  try {
+    const removed = await db
+      .delete(sessions)
+      .where(eq(sessions.userId, userId))
+      .returning({ id: sessions.id });
+    invalidateSessionCache(userId);
+    await db.insert(adminAuditLog).values({
+      id: newId(),
+      actorId: admin.id,
+      action: "End all sign-ins",
+      targetType: "user",
+      targetId: userId,
+      meta: { sessionsEnded: removed.length },
+    });
+    revalidatePath("/admin");
+    return {
+      ok:
+        removed.length === 0
+          ? "That account had no live sign-in."
+          : `${removed.length} sign-in${removed.length === 1 ? "" : "s"} ended. The person must sign in again.`,
+    };
+  } catch (error) {
+    console.error("[admin] revoke user sessions failed", error);
+    return { error: "The sign-ins were not ended. Try again." };
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Attempt limits. The table is small because finished rows are removed by
+ * the daily job; this button clears them now.
+ * ------------------------------------------------------------------------ */
+
+export async function clearFinishedRateLimitsAction(
+  _prev: AdminActionState,
+  _formData: FormData,
+): Promise<AdminActionState> {
+  const admin = await adminFor("limits");
+  if (!admin) return { error: "You do not have permission to clear attempt limits." };
+
+  try {
+    const removed = await db
+      .delete(rateLimits)
+      .where(lt(rateLimits.resetAt, new Date()))
+      .returning({ key: rateLimits.key });
+    await db.insert(adminAuditLog).values({
+      id: newId(),
+      actorId: admin.id,
+      action: "Clear finished attempt limits",
+      targetType: "rate_limit",
+      targetId: null,
+      meta: { rowsRemoved: removed.length },
+    });
+    revalidatePath("/admin");
+    return {
+      ok:
+        removed.length === 0
+          ? "No finished limit rows to clear."
+          : `${removed.length} finished limit row${removed.length === 1 ? "" : "s"} removed.`,
+    };
+  } catch (error) {
+    console.error("[admin] clear rate limits failed", error);
+    return { error: "The limit rows were not cleared. Try again." };
+  }
 }

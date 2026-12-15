@@ -25,4 +25,6 @@ COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/src ./src
 EXPOSE 3100
 USER node
-CMD ["npm", "start"]
+# Apply any new database migration before the app takes traffic. The command is
+# a no-op when the database is already up to date.
+CMD ["sh", "-c", "npx drizzle-kit migrate && npm start"]

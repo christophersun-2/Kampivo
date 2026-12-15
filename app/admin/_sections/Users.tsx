@@ -21,6 +21,7 @@ import {
   type SearchParams,
 } from "@/app/admin/_lib/query";
 import { statusClass, statusText } from "@/app/admin/_lib/status";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 const ROLES = ["BUYER", "SELLER", "BOTH", "ADMIN"] as const;
 const STATUSES = ["ACTIVE", "SUSPENDED"] as const;
@@ -61,6 +62,7 @@ export async function UsersSection({ sp, currentUserId }: { sp: SearchParams; cu
       adminRole: users.adminRole,
       status: users.status,
       verifiedAt: users.studentVerifiedAt,
+      verificationExpiresAt: users.studentVerificationExpiresAt,
       createdAt: users.createdAt,
       campusName: campuses.name,
     })
@@ -144,6 +146,7 @@ export async function UsersSection({ sp, currentUserId }: { sp: SearchParams; cu
                 {rows.map((row) => {
                   const isAdminAccount = row.role === "ADMIN" || !!row.adminRole;
                   const isSelf = row.id === currentUserId;
+                  const verifiedNow = verificationIsCurrent(row.verifiedAt, row.verificationExpiresAt);
                   return (
                     <tr key={row.id}>
                       <td data-label="Account">
@@ -167,8 +170,8 @@ export async function UsersSection({ sp, currentUserId }: { sp: SearchParams; cu
                             : row.role.toLowerCase()}
                       </td>
                       <td data-label="Student ID">
-                        <span className={row.verifiedAt ? "badge good" : "badge neutral"}>
-                          {row.verifiedAt ? "Verified" : "None"}
+                        <span className={verifiedNow ? "badge good" : row.verifiedAt ? "badge warn" : "badge neutral"}>
+                          {verifiedNow ? "Verified" : row.verifiedAt ? "Check ended" : "None"}
                         </span>
                       </td>
                       <td data-label="Status">

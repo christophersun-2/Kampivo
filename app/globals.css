@@ -2102,3 +2102,9 @@ textarea { min-height: 96px; }
   .stat small { font-size: 10px; letter-spacing: 0.04em; }
   .stat strong { font-size: 19px; }
 }
+
+/* Saved-search control beside the listing filters. */
+.checkline { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.4; }
+.save-search-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.save-search-form .save-search-ok { font-size: 12px; color: var(--good, #166534); }
+.save-search-form .save-search-error { font-size: 12px; color: var(--bad, #b42318); }

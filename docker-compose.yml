@@ -1,5 +1,7 @@
 # Local production-like run: database + app + daily cleanup timer.
 # Start: docker compose up -d --build
+# Files always go to the cloud bucket (Cloudflare R2). There is no local
+# storage folder or volume. Set STORAGE_DRIVER=s3 and the R2_* values in .env.
 # The daily timer wakes once a day to expire old listings and remove
 # finished rows. It does not keep a server running by itself.
 
@@ -8,10 +10,11 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: kampivo
-      POSTGRES_PASSWORD: kampivo_dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kampivo_dev}
       POSTGRES_DB: kampivo
     ports:
-      - "5433:5432"
+      # Only this machine can reach the database port.
+      - "127.0.0.1:5433:5432"
     volumes:
       - kampivo_pgdata:/var/lib/postgresql/data
 
@@ -34,13 +37,13 @@ services:
       - db
       - clamav
     environment:
-      DATABASE_URL: postgresql://kampivo:kampivo_dev@db:5432/kampivo
+      DATABASE_URL: postgresql://kampivo:${POSTGRES_PASSWORD:-kampivo_dev}@db:5432/kampivo
+      HEALTHCHECK_TOKEN: ${HEALTHCHECK_TOKEN:-}
       AUTH_SECRET: ${AUTH_SECRET:?set a long random AUTH_SECRET in .env}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:?set BOOTSTRAP_ADMIN_EMAIL in .env}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?set BOOTSTRAP_ADMIN_PASSWORD in .env}
       APP_URL: ${APP_URL:-http://127.0.0.1:3100}
-      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
-      STORAGE_DIR: /app/.storage
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-s3}
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
@@ -48,19 +51,29 @@ services:
       R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
       CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
       CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      UPLOAD_SCAN_MODE: ${UPLOAD_SCAN_MODE:-sync}
     ports:
-      - "3101:3100"
-    volumes:
-      - kampivo_storage:/app/.storage
+      # Only this machine can reach the app port.
+      - "127.0.0.1:3101:3100"
 
-  cleanup:
+  worker:
     build: .
     depends_on:
       - db
+      - clamav
+    restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://kampivo:kampivo_dev@db:5432/kampivo
-    command: ["sh", "-c", "while true; do npx tsx scripts/cleanup.ts; sleep 86400; done"]
+      DATABASE_URL: postgresql://kampivo:${POSTGRES_PASSWORD:-kampivo_dev}@db:5432/kampivo
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-s3}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      UPLOAD_SCAN_MODE: ${UPLOAD_SCAN_MODE:-sync}
+      SCAN_WORKER_INTERVAL_MS: ${SCAN_WORKER_INTERVAL_MS:-5000}
+    command: ["sh", "-c", "npx tsx scripts/worker.ts"]
 
 volumes:
   kampivo_pgdata:
-  kampivo_storage:

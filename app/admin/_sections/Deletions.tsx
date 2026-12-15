@@ -6,6 +6,7 @@ import { UsersIcon } from "@/components/icons";
 import { DeletionDecision } from "@/components/admin/DeletionDecision";
 import type { SearchParams } from "@/app/admin/_lib/query";
 import { getParam } from "@/app/admin/_lib/query";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 export async function DeletionsSection({ sp }: { sp: SearchParams }) {
   const statusRaw = getParam(sp, "status").toUpperCase();
@@ -27,6 +28,7 @@ export async function DeletionsSection({ sp }: { sp: SearchParams }) {
       role: users.role,
       studentIdNumber: users.studentIdNumber,
       studentVerifiedAt: users.studentVerifiedAt,
+      studentVerificationExpiresAt: users.studentVerificationExpiresAt,
       campusName: campuses.name,
     })
     .from(deletionRequests)
@@ -78,7 +80,11 @@ export async function DeletionsSection({ sp }: { sp: SearchParams }) {
                             ? "Buyer and seller"
                             : row.role.toLowerCase()}
                           {row.studentIdNumber ? ` · ID ${row.studentIdNumber}` : ""}
-                          {row.studentVerifiedAt ? " · verified" : ""}
+                          {verificationIsCurrent(row.studentVerifiedAt, row.studentVerificationExpiresAt)
+                            ? " · verified"
+                            : row.studentVerifiedAt
+                              ? " · check ended"
+                              : ""}
                         </small>
                       </div>
                     </td>

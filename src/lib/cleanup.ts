@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, lt, lte } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import { db } from "./db";
 import {
   adminAuditLog,
@@ -10,8 +10,11 @@ import {
   listings,
   notifications,
   rateLimits,
+  savedSearchMatches,
+  scanJobs,
   sessions,
   userSearches,
+  users,
 } from "@/src/db/schema";
 
 /** Rows handled per statement. A big table is cleared in steps, not in one load. */
@@ -51,6 +54,42 @@ export async function runCleanup(): Promise<Record<string, number>> {
       .where(inArray(listings.id, due.map((row) => row.id)))
       .returning({ id: listings.id });
     counts.expiredListings += result.length;
+    if (due.length < BATCH) break;
+  }
+
+  // The yearly Student ID check. An expired seller must send a new ID
+  // before they can post again. Each seller is told once.
+  counts.expiredStudentChecks = 0;
+  for (let round = 0; round < MAX_BATCHES; round += 1) {
+    const due = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          isNotNull(users.studentVerifiedAt),
+          isNotNull(users.studentVerificationExpiresAt),
+          lte(users.studentVerificationExpiresAt, now),
+        ),
+      )
+      .limit(BATCH);
+    if (due.length === 0) break;
+    const ids = due.map((row) => row.id);
+    const result = await db
+      .update(users)
+      .set({ studentVerifiedAt: null, studentVerificationExpiresAt: null, updatedAt: now })
+      .where(and(inArray(users.id, ids), lte(users.studentVerificationExpiresAt, now)))
+      .returning({ id: users.id });
+    for (const row of result) {
+      await db.insert(notifications).values({
+        id: randomUUID(),
+        userId: row.id,
+        type: "VERIFICATION",
+        title: "Student ID check has expired",
+        body: "Your yearly Student ID check has ended. Send your Student ID again from your dashboard to keep selling.",
+        link: "/dashboard#verification",
+      });
+    }
+    counts.expiredStudentChecks += result.length;
     if (due.length < BATCH) break;
   }
 
@@ -144,6 +183,34 @@ export async function runCleanup(): Promise<Record<string, number>> {
         .limit(BATCH),
     (ids) =>
       db.delete(adminAuditLog).where(inArray(adminAuditLog.id, ids)).returning({ id: adminAuditLog.id }),
+    (rows) => rows.map((row) => row.id),
+  );
+
+  // Old saved-search match rows and finished scan jobs are not kept for ever.
+  counts.oldSavedSearchMatches = 0;
+  for (let round = 0; round < MAX_BATCHES; round += 1) {
+    const removed = await db.execute(sql`
+      delete from ${savedSearchMatches}
+      where (saved_search_id, listing_id) in (
+        select saved_search_id, listing_id from ${savedSearchMatches}
+        where created_at < ${daysAgo(180)} limit ${BATCH}
+      )
+      returning listing_id
+    `);
+    const rows = (removed as unknown as { rows?: unknown[] }).rows;
+    const count = Array.isArray(rows) ? rows.length : 0;
+    counts.oldSavedSearchMatches += count;
+    if (count < BATCH) break;
+  }
+
+  counts.oldScanJobs = await deleteInBatches(
+    () =>
+      db
+        .select({ id: scanJobs.id })
+        .from(scanJobs)
+        .where(and(inArray(scanJobs.status, ["CLEAN", "INFECTED", "ERROR"]), lt(scanJobs.processedAt, daysAgo(30))))
+        .limit(BATCH),
+    (ids) => db.delete(scanJobs).where(inArray(scanJobs.id, ids)).returning({ id: scanJobs.id }),
     (rows) => rows.map((row) => row.id),
   );
 

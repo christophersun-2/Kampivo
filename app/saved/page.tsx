@@ -11,6 +11,7 @@ import { Crumb, EmptyState } from "@/components/ui";
 import { SubmitButton } from "@/components/SubmitButton";
 import { HeartIcon } from "@/components/icons";
 import type { ConditionKey } from "@/src/lib/format";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 export const metadata: Metadata = { title: "Saved items" };
 
@@ -30,6 +31,7 @@ export default async function SavedPage() {
       status: listings.status,
       sellerName: users.fullName,
       sellerVerifiedAt: users.studentVerifiedAt,
+      sellerVerificationExpiresAt: users.studentVerificationExpiresAt,
       campusName: campuses.name,
       savedAt: favorites.createdAt,
     })
@@ -92,7 +94,7 @@ export default async function SavedPage() {
               condition: row.condition as ConditionKey,
               location: row.location,
               sellerName: row.sellerName,
-              sellerVerified: !!row.sellerVerifiedAt,
+              sellerVerified: verificationIsCurrent(row.sellerVerifiedAt, row.sellerVerificationExpiresAt),
               campusName: row.campusName,
               imageKey: cover.get(row.id) ?? null,
             };

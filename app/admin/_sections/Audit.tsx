@@ -90,6 +90,13 @@ export async function AuditSection({ sp }: { sp: SearchParams }) {
 
   const filters = { q, actor: actorId, from, to };
 
+  const exportParams = new URLSearchParams();
+  if (q) exportParams.set("q", q);
+  if (actorId) exportParams.set("actor", actorId);
+  if (from) exportParams.set("from", from);
+  if (to) exportParams.set("to", to);
+  const exportHref = `/admin/audit/export?${exportParams.toString()}`;
+
   return (
     <>
       <div className="admin-note">
@@ -129,6 +136,9 @@ export async function AuditSection({ sp }: { sp: SearchParams }) {
         <button className="btn small" type="submit">
           Apply dates
         </button>
+        <a className="btn small" href={exportHref}>
+          Download CSV
+        </a>
       </form>
 
       <p className="admin-result">{rangeText(total, current)}</p>

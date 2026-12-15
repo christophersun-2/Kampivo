@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/src/lib/db";
-import { campuses, listingImages, listings, users } from "@/src/db/schema";
+import { campuses, listingImages, listings, orders, reviews, sellerWarnings, users } from "@/src/db/schema";
 import { ListingCard, type CardListing } from "@/components/ListingCard";
 import { ReportForm } from "@/components/ReportForm";
 import { getCurrentUser } from "@/src/lib/auth";
@@ -11,6 +11,7 @@ import { Crumb, EmptyState, StatCard } from "@/components/ui";
 import { CheckIcon, GridIcon, TagIcon, EyeIcon, ShieldIcon } from "@/components/icons";
 import type { ConditionKey } from "@/src/lib/format";
 import { getCategoryLabels } from "@/src/lib/categories";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 type PageProps = { params: Promise<{ id: string }> };
 
@@ -22,6 +23,7 @@ async function findSeller(id: string) {
       avatarKey: users.avatarKey,
       createdAt: users.createdAt,
       verifiedAt: users.studentVerifiedAt,
+      verificationExpiresAt: users.studentVerificationExpiresAt,
       role: users.role,
       adminRole: users.adminRole,
       campusName: campuses.name,
@@ -65,6 +67,7 @@ export default async function ShopPage({ params }: PageProps) {
         location: listings.location,
         sellerName: users.fullName,
         sellerVerifiedAt: users.studentVerifiedAt,
+        sellerVerificationExpiresAt: users.studentVerificationExpiresAt,
         campusName: campuses.name,
       })
       .from(listings)
@@ -83,6 +86,23 @@ export default async function ShopPage({ params }: PageProps) {
     .select({ total: sql<number>`coalesce(sum(${listings.viewCount}), 0)` })
     .from(listings)
     .where(and(eq(listings.sellerId, id), eq(listings.status, "ACTIVE")));
+
+  // Trust signals: real finished deals and real reviews, not a guess.
+  const [salesRows, ratingRows, warningRows] = await Promise.all([
+    db
+      .select({ total: count() })
+      .from(orders)
+      .where(and(eq(orders.sellerId, id), eq(orders.status, "COMPLETED"))),
+    db
+      .select({ average: sql<number>`coalesce(avg(${reviews.rating}), 0)`, total: count() })
+      .from(reviews)
+      .where(eq(reviews.sellerId, id)),
+    db.select({ total: count() }).from(sellerWarnings).where(eq(sellerWarnings.userId, id)),
+  ]);
+  const completedSales = Number(salesRows[0]?.total ?? 0);
+  const reviewCount = Number(ratingRows[0]?.total ?? 0);
+  const ratingAverage = Number(ratingRows[0]?.average ?? 0);
+  const warnings = Number(warningRows[0]?.total ?? 0);
 
   const ids = rows.map((row) => row.id);
   const images = ids.length
@@ -122,7 +142,7 @@ export default async function ShopPage({ params }: PageProps) {
           <span className="eyebrow">Seller shop</span>
           <h1>{seller.fullName}</h1>
           <div className="account-meta">
-            {seller.verifiedAt ? (
+            {verificationIsCurrent(seller.verifiedAt, seller.verificationExpiresAt) ? (
               <span className="badge good">
                 <CheckIcon />
                 Student ID verified
@@ -181,10 +201,29 @@ export default async function ShopPage({ params }: PageProps) {
         <StatCard label="Campus" value={seller.campusName ?? "Not set"} small icon={<GridIcon />} note={seller.campusInstitution ?? ""} />
         <StatCard
           label="Trust"
-          value={seller.verifiedAt ? "Verified" : "Not verified"}
+          value={verificationIsCurrent(seller.verifiedAt, seller.verificationExpiresAt) ? "Verified" : "Not verified"}
           small
           icon={<ShieldIcon />}
-          note={seller.verifiedAt ? "Student ID checked" : ""}
+          note={
+            warnings > 0
+              ? `${warnings} warning${warnings === 1 ? "" : "s"} from Kampivo`
+              : verificationIsCurrent(seller.verifiedAt, seller.verificationExpiresAt)
+                ? "Student ID checked"
+                : "Student ID not checked"
+          }
+        />
+        <StatCard
+          label="Completed sales"
+          value={completedSales}
+          icon={<CheckIcon />}
+          note="Finished deals on Kampivo"
+        />
+        <StatCard
+          label="Rating"
+          value={reviewCount > 0 ? `${ratingAverage.toFixed(1)} / 5` : "No rating"}
+          small
+          icon={<GridIcon />}
+          note={reviewCount > 0 ? `${reviewCount} review${reviewCount === 1 ? "" : "s"}` : "No reviews yet"}
         />
       </div>
 
@@ -220,7 +259,7 @@ export default async function ShopPage({ params }: PageProps) {
               condition: row.condition as ConditionKey,
               location: row.location,
               sellerName: row.sellerName,
-              sellerVerified: !!row.sellerVerifiedAt,
+              sellerVerified: verificationIsCurrent(row.sellerVerifiedAt, row.sellerVerificationExpiresAt),
               campusName: row.campusName,
               imageKey: cover.get(row.id) ?? null,
             };

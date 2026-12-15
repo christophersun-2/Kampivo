@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   autoUpdate,
@@ -55,10 +55,15 @@ export function SiteHeader({
   unreadMessages?: number;
 }) {
   const pathname = usePathname();
-  const params = useSearchParams();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [query, setQuery] = useState(params.get("q") ?? "");
+  const [query, setQuery] = useState("");
+
+  // Read the search word from the page address after the first paint. This
+  // avoids useSearchParams in the header, which stops a static page build.
+  useEffect(() => {
+    setQuery(new URLSearchParams(window.location.search).get("q") ?? "");
+  }, []);
 
   // The account menu keeps itself inside the viewport. Floating UI measures the
   // free space around the trigger, flips the menu above it when the space below

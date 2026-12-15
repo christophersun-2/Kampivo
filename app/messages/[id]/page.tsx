@@ -12,6 +12,7 @@ import { ReportForm } from "@/components/ReportForm";
 import { Crumb } from "@/components/ui";
 import { CheckIcon, ShieldIcon } from "@/components/icons";
 import { formatNaira } from "@/src/lib/format";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 type PageProps = { params: Promise<{ id: string }> };
 
@@ -34,7 +35,9 @@ export default async function ConversationPage({ params }: PageProps) {
       buyerName: buyer.fullName,
       sellerName: seller.fullName,
       buyerVerifiedAt: buyer.studentVerifiedAt,
+      buyerVerificationExpiresAt: buyer.studentVerificationExpiresAt,
       sellerVerifiedAt: seller.studentVerifiedAt,
+      sellerVerificationExpiresAt: seller.studentVerificationExpiresAt,
       listingId: listings.id,
       listingTitle: listings.title,
       listingPrice: listings.priceKobo,
@@ -99,7 +102,9 @@ export default async function ConversationPage({ params }: PageProps) {
 
   const otherName = conversation.buyerId === user.id ? conversation.sellerName : conversation.buyerName;
   const otherVerified =
-    conversation.buyerId === user.id ? conversation.sellerVerifiedAt : conversation.buyerVerifiedAt;
+    conversation.buyerId === user.id
+      ? verificationIsCurrent(conversation.sellerVerifiedAt, conversation.sellerVerificationExpiresAt)
+      : verificationIsCurrent(conversation.buyerVerifiedAt, conversation.buyerVerificationExpiresAt);
 
   return (
     <div>

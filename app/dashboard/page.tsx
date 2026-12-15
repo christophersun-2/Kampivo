@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { db } from "@/src/lib/db";
-import { campuses, conversations, favorites, listingImages, listings, listingViews, messages, notifications, orders, studentVerifications, userSearches } from "@/src/db/schema";
+import { campuses, conversations, favorites, listingImages, listings, listingViews, messages, notifications, orders, savedSearches, studentVerifications, userSearches } from "@/src/db/schema";
 import { getCurrentUser } from "@/src/lib/auth";
 import { VerificationForm } from "@/components/VerificationForm";
 import { ApplyToSellForm } from "@/components/ProfileForms";
@@ -28,6 +28,8 @@ import {
 } from "@/components/icons";
 import { formatNaira, categoryLabelFor } from "@/src/lib/format";
 import { getCategoryLabels } from "@/src/lib/categories";
+import { deleteSavedSearchAction } from "@/app/actions/saved-searches";
+import { verificationDaysLeft, verificationIsCurrent } from "@/src/lib/verification";
 
 export const metadata: Metadata = { title: "My account" };
 
@@ -93,10 +95,16 @@ export default async function DashboardPage() {
       ? db.select({ listingId: favorites.listingId }).from(favorites).where(inArray(favorites.listingId, myListingIds))
       : Promise.resolve([] as { listingId: string }[]),
     myListingIds.length
-      ? db.select({ conversationId: conversations.id }).from(conversations).where(inArray(conversations.listingId, myListingIds))
-      : Promise.resolve([] as { conversationId: string }[]),
+      ? db.select({ conversationId: conversations.id, listingId: conversations.listingId }).from(conversations).where(inArray(conversations.listingId, myListingIds))
+      : Promise.resolve([] as { conversationId: string; listingId: string | null }[]),
   ]);
   const savedCount = saveRows.length;
+  const savesByListing = new Map<string, number>();
+  for (const row of saveRows) savesByListing.set(row.listingId, (savesByListing.get(row.listingId) ?? 0) + 1);
+  const chatsByListing = new Map<string, number>();
+  for (const row of messageCountRows) {
+    if (row.listingId) chatsByListing.set(row.listingId, (chatsByListing.get(row.listingId) ?? 0) + 1);
+  }
   const conversationIds = [...new Set(messageCountRows.map((r) => r.conversationId))];
   const messageRows = conversationIds.length
     ? await db.select({ id: messages.id }).from(messages).where(inArray(messages.conversationId, conversationIds))
@@ -155,6 +163,12 @@ export default async function DashboardPage() {
     .where(eq(userSearches.userId, user.id))
     .orderBy(desc(userSearches.createdAt))
     .limit(6);
+  const mySavedSearches = await db
+    .select()
+    .from(savedSearches)
+    .where(eq(savedSearches.userId, user.id))
+    .orderBy(desc(savedSearches.createdAt))
+    .limit(20);
   const viewCategoryRows = await db
     .select({ category: listings.category, total: count() })
     .from(listingViews)
@@ -179,11 +193,45 @@ export default async function DashboardPage() {
   const activeCount = myListings.filter((listing) => listing.status === "ACTIVE").length;
   const latest = verifications[0];
   const canSell = user.role === "SELLER" || user.role === "BOTH";
-  const verificationState = user.studentVerifiedAt
+  const verifiedNow = verificationIsCurrent(user.studentVerifiedAt, user.studentVerificationExpiresAt);
+  const verificationExpired = !!user.studentVerifiedAt && !verifiedNow;
+  const daysLeft = verificationDaysLeft(user.studentVerifiedAt, user.studentVerificationExpiresAt);
+  const chatRate = views > 0 ? `${Math.round((leadsCount / views) * 1000) / 10}%` : "—";
+  const verificationState = verifiedNow
     ? { text: "Verified", tone: "good" as const }
-    : latest
-      ? { text: VERIFICATION_LABEL[latest.status].text, tone: VERIFICATION_LABEL[latest.status].tone }
-      : { text: "Not started", tone: "neutral" as const };
+    : verificationExpired
+      ? { text: "Check ended", tone: "warn" as const }
+      : latest
+        ? { text: VERIFICATION_LABEL[latest.status].text, tone: VERIFICATION_LABEL[latest.status].tone }
+        : { text: "Not started", tone: "neutral" as const };
+
+  function savedSearchHref(search: (typeof mySavedSearches)[number]): string {
+    const params = new URLSearchParams();
+    if (search.query) params.set("q", search.query);
+    if (search.category) params.set("category", search.category);
+    if (search.condition) params.set("condition", search.condition);
+    if (search.campusSlug) params.set("campus", search.campusSlug);
+    if (search.minKobo !== null) params.set("min", String(search.minKobo / 100));
+    if (search.maxKobo !== null) params.set("max", String(search.maxKobo / 100));
+    if (search.verifiedOnly) params.set("verified", "1");
+    const query = params.toString();
+    return query ? `/?${query}` : "/";
+  }
+
+  function savedSearchLabel(search: (typeof mySavedSearches)[number]): string {
+    const parts: string[] = [];
+    if (search.query) parts.push(`“${search.query}”`);
+    if (search.category) parts.push(categoryLabelFor(search.category, categoryLabels));
+    if (search.condition) parts.push(search.condition.replace(/_/g, " ").toLowerCase());
+    if (search.campusSlug) parts.push(search.campusSlug.toUpperCase());
+    if (search.verifiedOnly) parts.push("verified sellers");
+    if (search.minKobo !== null || search.maxKobo !== null) {
+      const min = search.minKobo !== null ? formatNaira(search.minKobo) : "any";
+      const max = search.maxKobo !== null ? formatNaira(search.maxKobo) : "any";
+      parts.push(`${min} to ${max}`);
+    }
+    return parts.length ? parts.join(" · ") : "All listings";
+  }
 
   return (
     <div>
@@ -212,7 +260,7 @@ export default async function DashboardPage() {
             )}
             <span className="sep">·</span>
             <span className={`badge ${verificationState.tone}`}>
-              {user.studentVerifiedAt && <CheckIcon />}
+              {verifiedNow && <CheckIcon />}
               {verificationState.text}
             </span>
           </div>
@@ -232,7 +280,7 @@ export default async function DashboardPage() {
               <PlusIcon />
               Apply to sell
             </Link>
-          ) : canSell && user.studentVerifiedAt ? (
+          ) : canSell && verifiedNow ? (
             <Link className="primary" href="/sell">
               <PlusIcon />
               Post a listing
@@ -268,7 +316,7 @@ export default async function DashboardPage() {
           value={verificationState.text}
           small
           icon={<ShieldIcon />}
-          note={user.studentVerifiedAt ? "You can sell on campus" : canSell ? "Needed before you sell" : "Needed only to sell"}
+          note={verifiedNow ? "You can sell on campus" : verificationExpired ? "Send your Student ID again" : canSell ? "Needed before you sell" : "Needed only to sell"}
         />
       </div>
       <div className="statgrid statgrid-extra">
@@ -360,6 +408,26 @@ export default async function DashboardPage() {
               )}
             </div>
             <div>
+              <h3>Saved searches</h3>
+              {mySavedSearches.length === 0 ? (
+                <p className="sub">No saved searches yet. Search the marketplace, then press “Save this search”.</p>
+              ) : (
+                <ul className="plainlist">
+                  {mySavedSearches.map((search) => (
+                    <li key={search.id}>
+                      <Link href={savedSearchHref(search)}>{savedSearchLabel(search)}</Link>{" "}
+                      <form action={deleteSavedSearchAction} style={{ display: "inline" }}>
+                        <input type="hidden" name="id" value={search.id} />
+                        <button className="btn small" type="submit">
+                          Remove
+                        </button>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
               <h3>Categories you view most</h3>
               {viewCategoryRows.length === 0 ? (
                 <p className="sub">No views yet.</p>
@@ -394,6 +462,50 @@ export default async function DashboardPage() {
           </div>
         )}
       </Panel>
+
+      {canSell && (
+        <Panel
+          title="Seller analytics"
+          description="Real numbers from your own listings. The chat rate shows how many views turned into a conversation."
+        >
+          <div className="stats-inline">
+            <span><b>{views.toLocaleString("en-NG")}</b> total views</span>
+            <span><b>{savedCount}</b> saves by buyers</span>
+            <span><b>{leadsCount}</b> buyer chats</span>
+            <span><b>{chatRate}</b> of views led to a chat</span>
+          </div>
+          {myListings.length === 0 ? (
+            <p className="sub">Post a listing to see its numbers here.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Listing</th>
+                    <th>Status</th>
+                    <th>Views</th>
+                    <th>Saves</th>
+                    <th>Chats</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {myListings.map((listing) => (
+                    <tr key={listing.id}>
+                      <td data-label="Listing">
+                        <Link href={`/listing/${listing.id}`}>{listing.title}</Link>
+                      </td>
+                      <td data-label="Status">{(LISTING_STATUS[listing.status] ?? LISTING_STATUS.ACTIVE).text}</td>
+                      <td data-label="Views">{listing.viewCount.toLocaleString("en-NG")}</td>
+                      <td data-label="Saves">{savesByListing.get(listing.id) ?? 0}</td>
+                      <td data-label="Chats">{chatsByListing.get(listing.id) ?? 0}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      )}
 
       <div className="dash-grid">
         <div>
@@ -533,17 +645,41 @@ export default async function DashboardPage() {
 
         <div className="dash-rail">
           <Panel title="Student ID verification" id="verification">
-            {user.studentVerifiedAt ? (
+            {verifiedNow ? (
               <div className="verification-status">
                 <span className="dot" />
                 <div>
                   <b>Approved</b>
                   <p>
-                    Verified on {user.studentVerifiedAt.toLocaleDateString("en-NG")}. Your ID stays
+                    Verified on {user.studentVerifiedAt?.toLocaleDateString("en-NG")}. Your ID stays
                     private. Only admins can see it.
+                    {user.studentVerificationExpiresAt
+                      ? ` Valid until ${user.studentVerificationExpiresAt.toLocaleDateString("en-NG")}.`
+                      : ""}
+                    {daysLeft !== null && daysLeft <= 30
+                      ? " Your yearly re-check is due soon. Send a current Student ID to avoid a pause."
+                      : ""}
                   </p>
                 </div>
               </div>
+            ) : verificationExpired && latest?.status !== "PENDING" ? (
+              <>
+                <div className="verification-status rejected">
+                  <span className="dot" />
+                  <div>
+                    <b>Yearly check ended</b>
+                    <p>
+                      Your Student ID check has expired. Send a current Student ID again to keep
+                      selling. Your listings and messages stay the same.
+                    </p>
+                  </div>
+                </div>
+                {canSell && (
+                  <div style={{ marginTop: 16 }}>
+                    <VerificationForm institution={campus?.institution ?? ""} embedded />
+                  </div>
+                )}
+              </>
             ) : latest?.status === "PENDING" ? (
               <div className="verification-status pending">
                 <span className="dot" />

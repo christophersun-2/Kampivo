@@ -5,10 +5,11 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/src/lib/db";
 import { adminAuditLog, deletionRequests, sessions, users } from "@/src/db/schema";
-import { createSession, getCurrentUserSecrets, requireUser } from "@/src/lib/auth";
+import { createSession, getCurrentUserSecrets, invalidateSessionCache, requireUser } from "@/src/lib/auth";
 import { hashPassword, newId, verifyPassword } from "@/src/lib/crypto";
 import { deleteObject, putObject, UploadError } from "@/src/lib/storage";
 import { isLeakedPassword } from "@/src/lib/password-check";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 export type ProfileState = { ok?: string; error?: string };
 
@@ -101,6 +102,7 @@ export async function changePasswordAction(
 
   // Sign out every other device, then start a fresh session for this one.
   await db.delete(sessions).where(eq(sessions.userId, user.id));
+  invalidateSessionCache(user.id);
   await createSession(user.id);
 
   return { ok: "Your password is changed. Other devices are signed out." };
@@ -209,6 +211,7 @@ export async function applyToSellAction(
           campusId: users.campusId,
           studentIdNumber: users.studentIdNumber,
           studentVerifiedAt: users.studentVerifiedAt,
+          studentVerificationExpiresAt: users.studentVerificationExpiresAt,
           avatarKey: users.avatarKey,
           shopName: users.shopName,
           bio: users.bio,
@@ -235,7 +238,7 @@ export async function applyToSellAction(
             status: user.status,
             campusId: user.campusId,
             studentIdNumber: user.studentIdNumber,
-            studentVerified: Boolean(user.studentVerifiedAt),
+            studentVerified: verificationIsCurrent(user.studentVerifiedAt, user.studentVerificationExpiresAt),
             studentVerifiedAt: serializeDate(user.studentVerifiedAt),
             hasAvatar: Boolean(user.avatarKey),
             avatarKey: user.avatarKey,
@@ -254,7 +257,7 @@ export async function applyToSellAction(
             status: current.status,
             campusId: current.campusId,
             studentIdNumber: current.studentIdNumber,
-            studentVerified: Boolean(current.studentVerifiedAt),
+            studentVerified: verificationIsCurrent(current.studentVerifiedAt, current.studentVerificationExpiresAt),
             studentVerifiedAt: serializeDate(current.studentVerifiedAt),
             hasAvatar: Boolean(current.avatarKey),
             avatarKey: current.avatarKey,
@@ -272,11 +275,12 @@ export async function applyToSellAction(
     console.error("[profile] apply to sell failed", error);
     return { error: "Your account could not be changed. Try again." };
   }
+  invalidateSessionCache(user.id);
   revalidatePath("/dashboard");
   revalidatePath("/account/settings");
   revalidatePath("/", "layout");
   return {
-    ok: user.studentVerifiedAt
+    ok: verificationIsCurrent(user.studentVerifiedAt, user.studentVerificationExpiresAt)
       ? "You are now set to sell. Your saved items, chats and history are unchanged. You can post a listing now."
       : "You are now set to sell. Send your Student ID below to finish. Your saved items, chats and history are unchanged.",
   };

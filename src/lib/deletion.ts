@@ -14,14 +14,16 @@ import { newId } from "./crypto";
  */
 
 function secret(): string {
-  const value = process.env.AUTH_SECRET || "";
-  // In production the fallback is refused silently to a fixed value that
-  // an attacker could know. A missing secret in production makes every
-  // hash check fail safe (no match), which only affects the 30-day block.
-  if (!value && process.env.NODE_ENV === "production") {
-    return "kampivo-production-no-secret";
+  const value = (process.env.AUTH_SECRET || "").trim();
+  if (!value) {
+    // A fixed fallback in production would let anyone who knows it compute
+    // the hashes. Refuse instead, so no weak hash is ever written or checked.
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("AUTH_SECRET is not set. The 30-day deletion block cannot run safely.");
+    }
+    return "kampivo-local-fallback-secret";
   }
-  return value || "kampivo-local-fallback-secret";
+  return value;
 }
 
 export function normalizeEmail(value: string): string {

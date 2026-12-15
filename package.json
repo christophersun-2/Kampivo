@@ -11,20 +11,25 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/db/seed.ts",
     "cleanup": "tsx scripts/cleanup.ts",
+    "worker": "tsx scripts/worker.ts",
     "storage:check": "tsx scripts/check-r2.ts",
-    "backup": "bash scripts/backup.sh"
+    "backup": "bash scripts/backup.sh",
+    "restore": "bash scripts/restore.sh"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",
     "@floating-ui/react": "^0.27.20",
-    "drizzle-orm": "^0.44.2",
+    "drizzle-orm": "^0.45.4",
     "next": "^15.5.4",
     "otplib": "^13.6.0",
     "pg": "^8.16.3",
     "qrcode": "^1.5.4",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "postcss": ">=8.5.23"
   },
   "devDependencies": {
     "@types/node": "^22.15.30",

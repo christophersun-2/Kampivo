@@ -8,7 +8,7 @@ import { db } from "@/src/lib/db";
 import { campuses, users } from "@/src/db/schema";
 import { hashPassword, verifyPassword, newId } from "@/src/lib/crypto";
 import { createSession, destroySession } from "@/src/lib/auth";
-import { clearRateLimit, rateLimit } from "@/src/lib/rate-limit";
+import { clearRateLimit, ipFromHeaders, rateLimit } from "@/src/lib/rate-limit";
 import {
   clearTwoFactorChallenge,
   readTwoFactorChallenge,
@@ -38,9 +38,7 @@ const registerSchema = z.object({
 
 async function clientKey(prefix: string, email: string): Promise<string> {
   const requestHeaders = await headers();
-  const forwarded = requestHeaders.get("x-forwarded-for") ?? "";
-  const ip = forwarded.split(",")[0]?.trim() || requestHeaders.get("x-real-ip") || "local";
-  return `${prefix}:${ip}:${email}`;
+  return `${prefix}:${ipFromHeaders(requestHeaders)}:${email}`;
 }
 
 export async function registerAction(_prev: AuthState, formData: FormData): Promise<AuthState> {
@@ -62,9 +60,14 @@ export async function registerAction(_prev: AuthState, formData: FormData): Prom
   if (!appSettingsNow.registrationOpen) {
     return { error: "Registration is closed right now. Please check back soon." };
   }
+  // Two limits: one per address, one per email. The address header can be
+  // faked, so the email limit still slows a run of sign-up attempts.
   const limitKey = await clientKey("register", data.email);
-  const allowed = await rateLimit(limitKey, 5, 30 * 60 * 1000);
-  if (!allowed.ok) {
+  const [byAddress, byEmail] = await Promise.all([
+    rateLimit(limitKey, 5, 30 * 60 * 1000),
+    rateLimit(`register-email:${data.email}`, 6, 30 * 60 * 1000),
+  ]);
+  if (!byAddress.ok || !byEmail.ok) {
     return { error: "Too many attempts. Wait a few minutes and try again." };
   }
 
@@ -117,7 +120,8 @@ export async function registerAction(_prev: AuthState, formData: FormData): Prom
     return { error: "The account could not be created. Try again." };
   }
 
-  await createSession(id, (await headers()).get("user-agent"));
+  const registerHeaders = await headers();
+  await createSession(id, registerHeaders.get("user-agent"), ipFromHeaders(registerHeaders));
   redirect(data.role === "BUYER" ? "/" : "/dashboard#verification");
 }
 
@@ -129,9 +133,13 @@ export async function loginAction(_prev: AuthState, formData: FormData): Promise
 
   if (!email || !password) return { error: "Enter your email and password." };
 
+  // Two limits, so a faked address header does not give unlimited guesses.
   const limitKey = await clientKey("login", email);
-  const allowed = await rateLimit(limitKey, 8, 10 * 60 * 1000);
-  if (!allowed.ok) {
+  const [byAddress, byEmail] = await Promise.all([
+    rateLimit(limitKey, 8, 10 * 60 * 1000),
+    rateLimit(`login-email:${email}`, 20, 15 * 60 * 1000),
+  ]);
+  if (!byAddress.ok || !byEmail.ok) {
     return { error: "Too many sign-in attempts. Wait a few minutes and try again." };
   }
 
@@ -157,7 +165,8 @@ export async function loginAction(_prev: AuthState, formData: FormData): Promise
     redirect("/account/two-step");
   }
 
-  await createSession(found.id, (await headers()).get("user-agent"));
+  const loginHeaders = await headers();
+  await createSession(found.id, loginHeaders.get("user-agent"), ipFromHeaders(loginHeaders));
   redirect(found.adminRole ? "/admin" : "/dashboard");
 }
 
@@ -193,7 +202,8 @@ export async function verifyTwoFactorAction(_prev: AuthState, formData: FormData
   }
 
   await clearTwoFactorChallenge(challenge.id);
-  await createSession(user.id, (await headers()).get("user-agent"));
+  const twoStepHeaders = await headers();
+  await createSession(user.id, twoStepHeaders.get("user-agent"), ipFromHeaders(twoStepHeaders));
   redirect(user.adminRole ? "/admin" : "/dashboard");
 }
 

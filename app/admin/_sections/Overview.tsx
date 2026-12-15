@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { and, count, desc, eq, gte, isNotNull } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { db } from "@/src/lib/db";
-import { adminAuditLog, campuses, listings, studentVerifications, users } from "@/src/db/schema";
+import { adminAuditLog, campuses, listings, reports, studentVerifications, users } from "@/src/db/schema";
 import { adminHref } from "@/app/admin/_lib/query";
 import { statusClass, statusText } from "@/app/admin/_lib/status";
 import { StatCard } from "@/components/ui";
@@ -16,7 +16,15 @@ export async function OverviewSection({ pending, openReports = 0, waitingListing
   const [[activeListings], [verifiedStudents], [allUsers], [suspended], [newThisWeek], [oldestPending]] =
     await Promise.all([
       db.select({ value: count() }).from(listings).where(eq(listings.status, "ACTIVE")),
-      db.select({ value: count() }).from(users).where(isNotNull(users.studentVerifiedAt)),
+      db
+        .select({ value: count() })
+        .from(users)
+        .where(
+          and(
+            isNotNull(users.studentVerifiedAt),
+            or(isNull(users.studentVerificationExpiresAt), gt(users.studentVerificationExpiresAt, new Date())),
+          ),
+        ),
       db.select({ value: count() }).from(users),
       db.select({ value: count() }).from(users).where(eq(users.status, "SUSPENDED")),
       db.select({ value: count() }).from(users).where(gte(users.createdAt, weekAgo)),
@@ -65,6 +73,35 @@ export async function OverviewSection({ pending, openReports = 0, waitingListing
       .orderBy(desc(listings.createdAt))
       .limit(5),
   ]);
+
+  // Response time. A queue that nobody reads is the slow failure, so the age
+  // of the oldest item is shown, not only the count.
+  const dayAgo = new Date(Date.now() - DAY);
+  const [oldestReportRow, lateReportsRow, lateListingsRow, flaggedRow] = await Promise.all([
+    db
+      .select({ createdAt: reports.createdAt })
+      .from(reports)
+      .where(eq(reports.status, "OPEN"))
+      .orderBy(reports.createdAt)
+      .limit(1),
+    db
+      .select({ value: count() })
+      .from(reports)
+      .where(and(eq(reports.status, "OPEN"), lte(reports.createdAt, dayAgo))),
+    db
+      .select({ value: count() })
+      .from(listings)
+      .where(and(eq(listings.status, "PENDING"), lte(listings.createdAt, dayAgo))),
+    db
+      .select({ value: count() })
+      .from(listings)
+      .where(and(isNotNull(listings.riskFlags), inArray(listings.status, ["PENDING", "ACTIVE"]))),
+  ]);
+  const oldestReport = oldestReportRow[0]?.createdAt ?? null;
+  const reportAgeHours = oldestReport ? Math.floor((Date.now() - oldestReport.getTime()) / 3_600_000) : 0;
+  const lateReports = lateReportsRow[0]?.value ?? 0;
+  const lateListings = lateListingsRow[0]?.value ?? 0;
+  const flagged = flaggedRow[0]?.value ?? 0;
 
   const campusRows = await db.select().from(campuses).orderBy(campuses.name);
   const campusStats = await Promise.all(
@@ -144,6 +181,68 @@ export async function OverviewSection({ pending, openReports = 0, waitingListing
           icon={<ClockIcon />}
         />
       </div>
+
+      <section className="admin-card">
+        <div className="admin-card-head">
+          <div>
+            <h2>Queues and response time</h2>
+            <p>Aim: a decision on a report, a Student ID and a listing within one day.</p>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Queue</th>
+                <th className="num">Waiting</th>
+                <th>Oldest</th>
+                <th>Target</th>
+                <th>Late (over 24 hours)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Queue"><Link href={adminHref("reports")}>Reports</Link></td>
+                <td data-label="Waiting" className="num">{openReports}</td>
+                <td data-label="Oldest">
+                  <small>{oldestReport ? `${reportAgeHours} hour${reportAgeHours === 1 ? "" : "s"}` : "—"}</small>
+                </td>
+                <td data-label="Target">1 day</td>
+                <td data-label="Late">
+                  {lateReports > 0 ? <span className="badge bad">{lateReports} late</span> : <span className="badge good">On time</span>}
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Queue"><Link href={adminHref("verifications")}>Student IDs</Link></td>
+                <td data-label="Waiting" className="num">{pending}</td>
+                <td data-label="Oldest">
+                  <small>{oldest ? `${oldestDays} day${oldestDays === 1 ? "" : "s"}` : "—"}</small>
+                </td>
+                <td data-label="Target">1 day</td>
+                <td data-label="Late">
+                  {oldestDays >= 1 ? <span className="badge bad">{pending} late</span> : <span className="badge good">On time</span>}
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Queue"><Link href={adminHref("listings")}>Listings</Link></td>
+                <td data-label="Waiting" className="num">{waitingListings}</td>
+                <td data-label="Oldest"><small>{lateListings > 0 ? "1 day or more" : "—"}</small></td>
+                <td data-label="Target">1 day</td>
+                <td data-label="Late">
+                  {lateListings > 0 ? <span className="badge bad">{lateListings} late</span> : <span className="badge good">On time</span>}
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Queue"><Link href={adminHref("listings")}>Scam phrases found</Link></td>
+                <td data-label="Waiting" className="num">{flagged}</td>
+                <td data-label="Oldest"><small>See the badge in Listings</small></td>
+                <td data-label="Target">Check before approval</td>
+                <td data-label="Late"><small>{flagged > 0 ? "Needs a look" : "None"}</small></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section className="admin-card">
         <div className="admin-card-head">

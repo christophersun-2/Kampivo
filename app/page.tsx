@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { and, asc, count, desc, eq, gt, gte, ilike, inArray, isNull, lte, or, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { after } from "next/server";
 import { unstable_cache } from "next/cache";
 import { db } from "@/src/lib/db";
@@ -22,6 +22,8 @@ import {
 import { getManagedCategories, getCategoryLabels } from "@/src/lib/categories";
 import { newId } from "@/src/lib/crypto";
 import { CACHE_SECONDS, CACHE_TAGS } from "@/src/lib/cache";
+import { SaveSearchForm } from "@/components/SaveSearchForm";
+import { verificationIsCurrent } from "@/src/lib/verification";
 import {
   categoryLabelFor,
   CONDITION_LABELS,
@@ -68,6 +70,26 @@ function single(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? "";
 }
 
+/** Keyset cursor: the sort value and the row id, so deep pages never use OFFSET. */
+type Cursor = { k: number; id: string };
+
+function encodeCursor(cursor: Cursor): string {
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+function decodeCursor(raw: string): Cursor | null {
+  if (!raw || raw.length > 512) return null;
+  try {
+    const value = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<Cursor>;
+    if (value && typeof value.id === "string" && typeof value.k === "number" && Number.isFinite(value.k)) {
+      return { k: value.k, id: value.id };
+    }
+  } catch {
+    /* a broken link is treated as the first page */
+  }
+  return null;
+}
+
 /** Read a naira price from the query string and return kobo, or null. */
 function priceToKobo(value: string): number | null {
   if (!value.trim()) return null;
@@ -85,8 +107,11 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
   const min = single(sp.min);
   const max = single(sp.max);
   const sort = single(sp.sort) || "recent";
-  const pageNumber = Number.parseInt(single(sp.page), 10);
-  const requestedPage = Number.isFinite(pageNumber) && pageNumber > 0 ? pageNumber : 1;
+  const verifiedOnly = single(sp.verified) === "1";
+  const afterCursor = decodeCursor(single(sp.after));
+  const beforeCursor = decodeCursor(single(sp.before));
+  const goingBack = !afterCursor && !!beforeCursor;
+  const cursor = afterCursor ?? beforeCursor;
 
   const user = await getCurrentUser();
   // Record the search for the signed-in buyer, so the account page can
@@ -121,6 +146,12 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
   if (knownCategory) where.push(eq(listings.category, knownCategory));
   if (isCondition(condition)) where.push(eq(listings.condition, condition));
   if (selectedCampus) where.push(eq(listings.campusId, selectedCampus.id));
+  if (verifiedOnly) {
+    // A seller whose yearly Student ID check has ended is not verified.
+    where.push(
+      sql`${users.studentVerifiedAt} is not null and (${users.studentVerificationExpiresAt} is null or ${users.studentVerificationExpiresAt} > now())`,
+    );
+  }
 
   const minKobo = priceToKobo(min);
   const maxKobo = priceToKobo(max);
@@ -129,24 +160,49 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
 
   const orderBy =
     sort === "low"
-      ? asc(listings.priceKobo)
+      ? goingBack
+        ? [desc(listings.priceKobo), desc(listings.id)]
+        : [asc(listings.priceKobo), asc(listings.id)]
       : sort === "high"
-        ? desc(listings.priceKobo)
-        : desc(listings.createdAt);
+        ? goingBack
+          ? [asc(listings.priceKobo), asc(listings.id)]
+          : [desc(listings.priceKobo), desc(listings.id)]
+        : goingBack
+          ? [asc(listings.createdAt), asc(listings.id)]
+          : [desc(listings.createdAt), desc(listings.id)];
+
+  // Keyset condition: only rows after (or before) the cursor are read.
+  let cursorCondition: SQL | null = null;
+  if (cursor) {
+    if (sort === "low") {
+      cursorCondition = goingBack
+        ? sql`(${listings.priceKobo}, ${listings.id}) < (${cursor.k}, ${cursor.id})`
+        : sql`(${listings.priceKobo}, ${listings.id}) > (${cursor.k}, ${cursor.id})`;
+    } else if (sort === "high") {
+      cursorCondition = goingBack
+        ? sql`(${listings.priceKobo}, ${listings.id}) > (${cursor.k}, ${cursor.id})`
+        : sql`(${listings.priceKobo}, ${listings.id}) < (${cursor.k}, ${cursor.id})`;
+    } else {
+      cursorCondition = goingBack
+        ? sql`(${listings.createdAt}, ${listings.id}) > (to_timestamp(${cursor.k / 1000}), ${cursor.id})`
+        : sql`(${listings.createdAt}, ${listings.id}) < (to_timestamp(${cursor.k / 1000}), ${cursor.id})`;
+    }
+  }
+  const queryWhere = cursorCondition ? and(...where, cursorCondition) : and(...where);
 
   const listingCounts = await getListingCounts(selectedCampus?.id ?? null);
   const categoryCounts = new Map(listingCounts.counts);
   const totalListings = listingCounts.total;
 
+  // The count query joins users as well, because the verified filter is on it.
   const totalRows = await db
     .select({ total: count() })
     .from(listings)
+    .innerJoin(users, eq(users.id, listings.sellerId))
     .where(and(...where));
   const totalMatches = Number(totalRows[0]?.total ?? 0);
-  const totalPages = Math.max(1, Math.ceil(totalMatches / PAGE_SIZE));
-  const currentPage = Math.min(requestedPage, totalPages);
 
-  const rows = await db
+  const fetched = await db
     .select({
       id: listings.id,
       title: listings.title,
@@ -154,17 +210,33 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
       category: listings.category,
       condition: listings.condition,
       location: listings.location,
+      createdAt: listings.createdAt,
       sellerName: users.fullName,
       sellerVerifiedAt: users.studentVerifiedAt,
+      sellerVerificationExpiresAt: users.studentVerificationExpiresAt,
       campusName: campuses.name,
     })
     .from(listings)
     .innerJoin(users, eq(users.id, listings.sellerId))
     .leftJoin(campuses, eq(campuses.id, listings.campusId))
-    .where(and(...where))
-    .orderBy(orderBy)
-    .limit(PAGE_SIZE)
-    .offset((currentPage - 1) * PAGE_SIZE);
+    .where(queryWhere)
+    .orderBy(...orderBy)
+    .limit(PAGE_SIZE + 1);
+
+  // One extra row tells us if another page exists. When moving back, the
+  // query is reversed and the extra oldest row is dropped.
+  const hasExtra = fetched.length > PAGE_SIZE;
+  const rows = goingBack
+    ? fetched.slice(hasExtra ? 1 : 0).reverse()
+    : fetched.slice(0, PAGE_SIZE);
+  const hasNext = goingBack ? true : hasExtra;
+  const hasPrev = goingBack ? hasExtra : !!afterCursor;
+  const cursorOf = (row: (typeof rows)[number]): Cursor =>
+    sort === "recent"
+      ? { k: row.createdAt.getTime(), id: row.id }
+      : { k: row.priceKobo, id: row.id };
+  const firstCursor = rows.length ? encodeCursor(cursorOf(rows[0])) : null;
+  const lastCursor = rows.length ? encodeCursor(cursorOf(rows[rows.length - 1])) : null;
 
   const ids = rows.map((row) => row.id);
   const images = ids.length
@@ -189,7 +261,7 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
     condition: row.condition as ConditionKey,
     location: row.location,
     sellerName: row.sellerName,
-    sellerVerified: !!row.sellerVerifiedAt,
+    sellerVerified: verificationIsCurrent(row.sellerVerifiedAt, row.sellerVerificationExpiresAt),
     campusName: row.campusName,
     imageKey: firstImage.get(row.id) ?? null,
   }));
@@ -203,8 +275,8 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
         : "Recently listed";
   const canSell = !!user && (user.role === "SELLER" || user.role === "BOTH");
 
-  function pageHref(page: number) {
-    const next = new URLSearchParams();
+  function listHref(next: { after?: string | null; before?: string | null }) {
+    const params = new URLSearchParams();
     const entries: [string, string][] = [
       ["q", q],
       ["category", knownCategory || (isCategory(category) ? category : "")],
@@ -213,17 +285,17 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
       ["min", min],
       ["max", max],
       ["sort", sort === "recent" ? "" : sort],
+      ["verified", verifiedOnly ? "1" : ""],
     ];
-    for (const [name, value] of entries) if (value) next.set(name, value);
-    if (page > 1) next.set("page", String(page));
-    const query = next.toString();
+    for (const [name, value] of entries) if (value) params.set(name, value);
+    if (next.after) params.set("after", next.after);
+    if (next.before) params.set("before", next.before);
+    const query = params.toString();
     return query ? `/?${query}` : "/";
   }
 
-  const firstShown = totalMatches === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
-  const lastShown = (currentPage - 1) * PAGE_SIZE + cards.length;
   // Tell a plain empty marketplace apart from a search that found nothing.
-  const hasFilters = Boolean(q || knownCategory || isCondition(condition) || selectedCampus || min || max);
+  const hasFilters = Boolean(q || knownCategory || isCondition(condition) || selectedCampus || min || max || verifiedOnly);
 
   const chips = [
     category ? { label: categoryLabelFor(category, categoryLabels), key: "category" } : null,
@@ -231,6 +303,7 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
     selectedCampus ? { label: selectedCampus.name, key: "campus" } : null,
     min ? { label: `From ₦${min}`, key: "min" } : null,
     max ? { label: `Up to ₦${max}`, key: "max" } : null,
+    verifiedOnly ? { label: "Verified sellers", key: "verified" } : null,
     q ? { label: `“${q}”`, key: "q" } : null,
   ].filter((chip): chip is { label: string; key: string } => chip !== null);
 
@@ -244,6 +317,7 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
       ["min", min],
       ["max", max],
       ["sort", sort],
+      ["verified", verifiedOnly ? "1" : ""],
     ];
     for (const [name, value] of entries) {
       if (value && name !== key) next.set(name, value);
@@ -323,6 +397,7 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
           if (min) next.set("min", min);
           if (max) next.set("max", max);
           if (sort !== "recent") next.set("sort", sort);
+          if (verifiedOnly) next.set("verified", "1");
           return (
             <Link
               key={key}
@@ -348,6 +423,18 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
             Filters
           </a>
           <SortSelect value={sort} />
+          {user && user.role !== "ADMIN" && (
+            <SaveSearchForm
+              query={q}
+            category={knownCategory || (isCategory(category) ? category : "")}
+            condition={isCondition(condition) ? condition : ""}
+            campusSlug={selectedCampus?.slug ?? ""}
+            min={min}
+            max={max}
+              verifiedOnly={verifiedOnly}
+              hasFilters={hasFilters}
+            />
+          )}
         </div>
       </div>
 
@@ -422,6 +509,14 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="filter-group">
+              <h3>Seller</h3>
+              <label className="checkline">
+                <input type="checkbox" name="verified" value="1" defaultChecked={verifiedOnly} />
+                Student ID verified sellers only
+              </label>
             </div>
 
             <div className="filter-group">
@@ -504,24 +599,21 @@ export default async function MarketplacePage({ searchParams }: { searchParams: 
 
           {totalMatches > 0 && (
             <p className="muted" style={{ fontSize: 12, marginTop: 18 }}>
-              Showing {firstShown}–{lastShown} of {totalMatches} listings.
+              Showing {cards.length} of {totalMatches} listings.
             </p>
           )}
 
-          {totalPages > 1 && (
+          {(hasPrev || hasNext) && (
             <nav className="pager" aria-label="Listing pages">
-              {currentPage > 1 ? (
-                <Link className="btn small" href={pageHref(currentPage - 1)}>
+              {hasPrev && firstCursor ? (
+                <Link className="btn small" href={listHref({ before: firstCursor })}>
                   Previous
                 </Link>
               ) : (
                 <span className="btn small disabled">Previous</span>
               )}
-              <span className="pager-state">
-                Page {currentPage} of {totalPages}
-              </span>
-              {currentPage < totalPages ? (
-                <Link className="btn small" href={pageHref(currentPage + 1)}>
+              {hasNext && lastCursor ? (
+                <Link className="btn small" href={listHref({ after: lastCursor })}>
                   Next
                 </Link>
               ) : (

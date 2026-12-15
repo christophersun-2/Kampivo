@@ -1,13 +1,15 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/src/lib/db";
-import { listings, conversations, reports, users } from "@/src/db/schema";
+import { listings, conversations, notifications, reports, users } from "@/src/db/schema";
 import { requireUser } from "@/src/lib/auth";
 import { rateLimit } from "@/src/lib/rate-limit";
 import { newId } from "@/src/lib/crypto";
+import { alertAdmins } from "@/src/lib/alerts";
+import { CACHE_TAGS } from "@/src/lib/cache";
 
 export type ReportState = { ok?: string; error?: string };
 
@@ -122,6 +124,12 @@ export async function submitReportAction(
       reason,
       details: details || null,
     });
+
+    // Enough different people reported this item: hide it until a moderator
+    // decides. The seller is told, and the admins get one alert.
+    if (resolvedListingId) {
+      await hideReportedListing(resolvedListingId, reporter.id);
+    }
   } catch (err) {
     console.error("[report submit] failed", err);
     return { error: "The report could not be sent. Try again." };
@@ -129,4 +137,72 @@ export async function submitReportAction(
 
   revalidatePath("/admin");
   return { ok: "Thank you. A moderator will review this report." };
+}
+
+/** How many different reporters hide a listing. Change with REPORT_AUTO_HIDE_COUNT. */
+function autoHideThreshold(): number {
+  const value = Number(process.env.REPORT_AUTO_HIDE_COUNT || "3");
+  return Number.isInteger(value) && value >= 1 && value <= 50 ? value : 3;
+}
+
+async function hideReportedListing(listingId: string, reporterId: string): Promise<void> {
+  try {
+    const countRows = await db
+      .select({ reporters: sql<number>`count(distinct ${reports.reporterId})` })
+      .from(reports)
+      .where(
+        and(
+          eq(reports.listingId, listingId),
+          eq(reports.targetType, "LISTING"),
+          eq(reports.status, "OPEN"),
+        ),
+      );
+    const reporters = Number(countRows[0]?.reporters ?? 0);
+    if (reporters < autoHideThreshold()) return;
+
+    const rows = await db
+      .select({ title: listings.title, sellerId: listings.sellerId, status: listings.status })
+      .from(listings)
+      .where(eq(listings.id, listingId))
+      .limit(1);
+    const listing = rows[0];
+    if (!listing || !["ACTIVE", "PENDING"].includes(listing.status)) return;
+
+    const changed = await db
+      .update(listings)
+      .set({ status: "PAUSED", updatedAt: new Date() })
+      .where(and(eq(listings.id, listingId), inArray(listings.status, ["ACTIVE", "PENDING"])))
+      .returning({ id: listings.id });
+    if (changed.length === 0) return;
+
+    await db.insert(notifications).values({
+      id: newId(),
+      userId: listing.sellerId,
+      type: "MODERATION",
+      title: "Listing hidden while we check reports",
+      body: `\u201c${listing.title}\u201d is hidden until a moderator reviews the reports about it. You will get a message with the decision.`,
+      link: "/dashboard#listings",
+    });
+
+    await alertAdmins({
+      key: `auto-hide:${listingId}`,
+      subject: "Listing hidden after reports",
+      text: [
+        `Listing: ${listing.title}`,
+        `Listing id: ${listingId}`,
+        `Open reports from different people: ${reporters}`,
+        `Last reporter id: ${reporterId}`,
+        "",
+        "The listing is paused. Open Admin > Reports and decide.",
+      ].join("\n"),
+    });
+
+    revalidateTag(CACHE_TAGS.listingCounts);
+    revalidatePath("/admin");
+    revalidatePath("/");
+    revalidatePath(`/listing/${listingId}`);
+  } catch (error) {
+    // A hide problem never fails the report that the student just sent.
+    console.error("[report] auto-hide failed", error);
+  }
 }

@@ -8,6 +8,7 @@ import { getCurrentUser } from "@/src/lib/auth";
 import { Crumb, Panel } from "@/components/ui";
 import { AvatarForm, PasswordForm, ProfileForm, ShopForm, ApplyToSellForm, DeletionRequestForm } from "@/components/ProfileForms";
 import { CheckIcon } from "@/components/icons";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 export const metadata: Metadata = { title: "Account settings" };
 
@@ -120,7 +121,7 @@ export default async function SettingsPage() {
               <div className="spec">
                 <dt>Student ID</dt>
                 <dd>
-                  {user.studentVerifiedAt ? (
+                  {verificationIsCurrent(user.studentVerifiedAt, user.studentVerificationExpiresAt) ? (
                     <span className="verified-tick">
                       <CheckIcon />
                       Verified

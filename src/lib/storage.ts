@@ -1,8 +1,11 @@
 import "server-only";
-import { mkdir, writeFile, readFile, unlink } from "node:fs/promises";
+import { mkdir, writeFile, readFile, unlink, copyFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { scanBuffer } from "./virus-scan";
+import { moderateImage } from "./image-moderation";
+import { db } from "@/src/lib/db";
+import { scanJobs } from "@/src/db/schema";
 
 /**
  * Storage adapter. Two drivers, one set of functions:
@@ -56,6 +59,15 @@ export function storageDriver(): "local" | "s3" {
     : "local";
 }
 
+/**
+ * When true, an upload goes to the quarantine prefix and a scan job row is
+ * written. The worker scans it and then copies it to the final key.
+ * Default "sync" keeps the old behaviour: scan before the upload finishes.
+ */
+export function asyncScanEnabled(): boolean {
+  return (process.env.UPLOAD_SCAN_MODE || "sync").trim().toLowerCase() === "async";
+}
+
 type S3ClientType = import("@aws-sdk/client-s3").S3Client;
 let cachedClient: S3ClientType | null = null;
 
@@ -96,6 +108,30 @@ async function s3Client(): Promise<S3ClientType> {
   return cachedClient;
 }
 
+/** Write bytes to a key. The key must already be validated by the caller. */
+async function writeBuffer(key: string, buffer: Buffer, contentType: string): Promise<void> {
+  const clean = assertKey(key);
+  if (storageDriver() === "s3") {
+    const { PutObjectCommand } = await import("@aws-sdk/client-s3");
+    const client = await s3Client();
+    await client.send(
+      new PutObjectCommand({
+        Bucket: envValue("R2_BUCKET"),
+        Key: clean,
+        Body: buffer,
+        ContentType: contentType,
+        CacheControl: clean.startsWith("student-ids/") || clean.startsWith("quarantine/")
+          ? "private, no-store"
+          : "public, max-age=31536000, immutable",
+      }),
+    );
+    return;
+  }
+  const path = safePath(clean);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, buffer);
+}
+
 export async function putObject(bucket: Bucket, file: File, ownerId: string): Promise<string> {
   if (!BUCKET_MIME[bucket].includes(file.type)) {
     throw new UploadError("Use a JPG, PNG, WebP or PDF file.");
@@ -108,42 +144,99 @@ export async function putObject(bucket: Bucket, file: File, ownerId: string): Pr
   if (buffer.length === 0 || !matchesSignature(buffer, file.type)) {
     throw new UploadError("The file does not match its type. Upload a real JPG, PNG, WebP or PDF.");
   }
-  // A virus check runs before the file is saved. When CLAMAV_HOST is set, an
-  // upload that cannot be checked is refused, not accepted.
-  try {
-    const scan = await scanBuffer(buffer);
-    if (scan === "infected") {
-      throw new UploadError("This file failed the virus check. Upload a different file.");
+
+  // Synchronous check by default. With UPLOAD_SCAN_MODE=async a public file
+  // goes to quarantine and the worker scans it, so the upload never waits.
+  // Student IDs stay synchronous on purpose: a public bucket must never hold
+  // an unchecked private document in its quarantine prefix.
+  if (!asyncScanEnabled() || bucket === "student-ids") {
+    try {
+      const scan = await scanBuffer(buffer);
+      if (scan === "infected") {
+        throw new UploadError("This file failed the virus check. Upload a different file.");
+      }
+    } catch (error) {
+      if (error instanceof UploadError) throw error;
+      console.error("[upload] virus scan failed", error);
+      throw new UploadError("The virus check is not available right now. Try again in a minute.");
     }
-  } catch (error) {
-    if (error instanceof UploadError) throw error;
-    console.error("[upload] virus scan failed", error);
-    throw new UploadError("The virus check is not available right now. Try again in a minute.");
   }
+
+  // Photo check. It runs only when IMAGE_MODERATION_URL is set. A photo the
+  // service marks as unsafe is refused, and a check that cannot answer also
+  // refuses, so an unchecked photo is never saved while the check is on.
+  if (bucket !== "student-ids" && file.type.startsWith("image/")) {
+    try {
+      const verdict = await moderateImage(buffer, file.type);
+      if (verdict.flagged) {
+        throw new UploadError(
+          verdict.reason
+            ? `This photo was blocked: ${verdict.reason}`
+            : "This photo was blocked by the image check. Use a different photo.",
+        );
+      }
+    } catch (error) {
+      if (error instanceof UploadError) throw error;
+      throw new UploadError("The photo check is not available right now. Try again in a minute.");
+    }
+  }
+
   const key = `${bucket}/${ownerId}/${randomUUID()}.${ext}`;
 
-  if (storageDriver() === "s3") {
-    const { PutObjectCommand } = await import("@aws-sdk/client-s3");
-    const client = await s3Client();
-    await client.send(
-      new PutObjectCommand({
-        Bucket: envValue("R2_BUCKET"),
-        Key: key,
-        Body: buffer,
-        ContentType: file.type,
-        CacheControl:
-          bucket === "student-ids"
-            ? "private, no-store"
-            : "public, max-age=31536000, immutable",
-      }),
-    );
+  if (asyncScanEnabled() && bucket !== "student-ids") {
+    const quarantineKey = `quarantine/${key}`;
+    try {
+      await writeBuffer(quarantineKey, buffer, file.type);
+      await db.insert(scanJobs).values({
+        id: randomUUID(),
+        bucket,
+        ownerId,
+        finalKey: key,
+        quarantineKey,
+        mimeType: file.type,
+        status: "PENDING",
+      });
+    } catch (error) {
+      await deleteObject(quarantineKey);
+      console.error("[upload] could not queue the virus scan", error);
+      throw new UploadError("The file could not be saved for checking. Try again.");
+    }
     return key;
   }
 
-  const path = safePath(key);
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, buffer);
+  await writeBuffer(key, buffer, file.type);
   return key;
+}
+
+/**
+ * Copy one object to another key. Used by the scan worker to move a clean
+ * file from quarantine to its public key.
+ */
+export async function copyObject(fromKey: string, toKey: string, contentType?: string): Promise<void> {
+  const from = assertKey(fromKey);
+  const to = assertKey(toKey);
+  const type = contentType || contentTypeFromKey(to);
+  if (storageDriver() === "s3") {
+    const { CopyObjectCommand } = await import("@aws-sdk/client-s3");
+    const client = await s3Client();
+    const source = `/${envValue("R2_BUCKET")}/${from.split("/").map(encodeURIComponent).join("/")}`;
+    await client.send(
+      new CopyObjectCommand({
+        Bucket: envValue("R2_BUCKET"),
+        Key: to,
+        CopySource: source,
+        ContentType: type,
+        CacheControl: to.startsWith("student-ids/")
+          ? "private, no-store"
+          : "public, max-age=31536000, immutable",
+        MetadataDirective: "REPLACE",
+      }),
+    );
+    return;
+  }
+  const target = safePath(to);
+  await mkdir(dirname(target), { recursive: true });
+  await copyFile(safePath(from), target);
 }
 
 export async function readObject(key: string): Promise<{ body: Buffer; contentType: string }> {

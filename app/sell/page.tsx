@@ -7,6 +7,7 @@ import { ApplyToSellForm } from "@/components/ProfileForms";
 import { Crumb, EmptyState, Panel } from "@/components/ui";
 import { ShieldIcon } from "@/components/icons";
 import { getActiveCategories } from "@/src/lib/categories";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 export const metadata: Metadata = { title: "Post a listing" };
 
@@ -18,7 +19,7 @@ export default async function SellPage() {
   const blocked =
     user.role === "BUYER"
       ? "buyer"
-      : !user.studentVerifiedAt
+      : !verificationIsCurrent(user.studentVerifiedAt, user.studentVerificationExpiresAt)
         ? "verify"
         : null;
 

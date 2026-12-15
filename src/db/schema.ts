@@ -132,6 +132,8 @@ export const users = pgTable(
     campusId: text("campus_id").references(() => campuses.id, { onDelete: "set null" }),
     studentIdNumber: text("student_id_number"),
     studentVerifiedAt: timestamp("student_verified_at", { withTimezone: true }),
+    /** The yearly check must be repeated after this date. */
+    studentVerificationExpiresAt: timestamp("student_verification_expires_at", { withTimezone: true }),
     /** TOTP secret for admin two-step sign-in. Set when setup starts. */
     twoFactorSecret: text("two_factor_secret"),
     /** Set only after the admin confirms a code. Sign-in then asks for a code. */
@@ -204,6 +206,8 @@ export const studentVerifications = pgTable(
     status: verificationStatusEnum("status").notNull().default("PENDING"),
     reviewerId: text("reviewer_id").references(() => users.id, { onDelete: "set null" }),
     reviewNote: text("review_note"),
+    /** Set after the decision: the private ID file is removed from storage. */
+    documentDeletedAt: timestamp("document_deleted_at", { withTimezone: true }),
     submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
   },
@@ -243,6 +247,8 @@ export const listings = pgTable(
     location: text("location").notNull(),
     status: listingStatusEnum("status").notNull().default("PENDING"),
     rejectionNote: text("rejection_note"),
+    /** Scam phrases found in the text, joined with " | ". For moderators only. */
+    riskFlags: text("risk_flags"),
     reviewedById: text("reviewed_by_id").references(() => users.id, { onDelete: "set null" }),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     viewCount: integer("view_count").notNull().default(0),
@@ -757,4 +763,73 @@ export const userSearches = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("user_searches_user_at_idx").on(t.userId, t.createdAt)],
+);
+
+/* ---------------------------------------------------------------------------
+ * Saved searches. A buyer saves a set of filters and gets a notification when
+ * a new listing matches. Empty values mean "any". The match table stops the
+ * same listing from notifying the same search twice after a re-approval.
+ * ------------------------------------------------------------------------ */
+export const savedSearches = pgTable(
+  "saved_searches",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    query: text("query").notNull().default(""),
+    category: text("category").notNull().default(""),
+    campusSlug: text("campus_slug").notNull().default(""),
+    condition: text("condition").notNull().default(""),
+    minKobo: integer("min_kobo"),
+    maxKobo: integer("max_kobo"),
+    verifiedOnly: boolean("verified_only").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saved_searches_user_idx").on(t.userId, t.createdAt)],
+);
+
+export const savedSearchMatches = pgTable(
+  "saved_search_matches",
+  {
+    savedSearchId: text("saved_search_id")
+      .notNull()
+      .references(() => savedSearches.id, { onDelete: "cascade" }),
+    listingId: text("listing_id")
+      .notNull()
+      .references(() => listings.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.savedSearchId, t.listingId] }),
+    index("saved_search_matches_listing_idx").on(t.listingId),
+  ],
+);
+
+/* ---------------------------------------------------------------------------
+ * Async virus scan queue. An upload goes to the quarantine prefix and a job
+ * row is written. The worker scans the file, then copies it to the final key
+ * when it is clean. Until then the final key does not exist.
+ * ------------------------------------------------------------------------ */
+export const scanJobs = pgTable(
+  "scan_jobs",
+  {
+    id: text("id").primaryKey(),
+    bucket: text("bucket").notNull(),
+    ownerId: text("owner_id").notNull(),
+    finalKey: text("final_key").notNull(),
+    quarantineKey: text("quarantine_key").notNull(),
+    mimeType: text("mime_type").notNull(),
+    /** PENDING, PROCESSING, CLEAN, INFECTED or ERROR. */
+    status: text("status").notNull().default("PENDING"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("scan_jobs_status_idx").on(t.status, t.createdAt),
+    uniqueIndex("scan_jobs_final_key_idx").on(t.finalKey),
+  ],
 );

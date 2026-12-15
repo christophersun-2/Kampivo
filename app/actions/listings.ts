@@ -15,6 +15,9 @@ import { notifications } from "@/src/db/schema";
 import { conversations } from "@/src/db/schema";
 import { newId } from "@/src/lib/crypto";
 import { CACHE_TAGS } from "@/src/lib/cache";
+import { rateLimit } from "@/src/lib/rate-limit";
+import { riskFlagsText, scamFlags } from "@/src/lib/moderation";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 export type ListingState = { error?: string };
 
@@ -35,6 +38,9 @@ async function requireVerifiedSeller() {
   if (!user.studentVerifiedAt) {
     throw new Error("Your Student ID is not verified yet. Submit it on your dashboard.");
   }
+  if (!verificationIsCurrent(user.studentVerifiedAt, user.studentVerificationExpiresAt)) {
+    throw new Error("Your yearly Student ID check has expired. Send your Student ID again from your dashboard.");
+  }
   return user;
 }
 
@@ -44,6 +50,11 @@ export async function createListingAction(_prev: ListingState, formData: FormDat
     user = await requireVerifiedSeller();
   } catch (err) {
     return { error: err instanceof Error ? err.message : "You cannot sell yet." };
+  }
+
+  // A verified seller can post 10 new listings an hour. This stops a spam run.
+  if (!(await rateLimit(`listing-create:${user.id}`, 10, 60 * 60 * 1000)).ok) {
+    return { error: "Too many new listings. Wait an hour and try again." };
   }
 
   const parsed = schema.safeParse({
@@ -128,6 +139,8 @@ export async function createListingAction(_prev: ListingState, formData: FormDat
         quantity: qty,
         expiresAt: expiryDateFromDays(expiryDays),
         status: "PENDING",
+        // Phrases scammers use. The moderator sees them; nobody is blocked.
+        riskFlags: riskFlagsText(scamFlags(parsed.data.title, parsed.data.description)),
       });
 
       for (const [index, key] of uploadedKeys.entries()) {
@@ -243,6 +256,7 @@ export async function updateListingAction(
           quantity: qtyEdit,
           expiresAt: expiryDateFromDays(expiryDaysEdit),
           status: "PENDING",
+          riskFlags: riskFlagsText(scamFlags(parsed.data.title, parsed.data.description)),
           rejectionNote: null,
           reviewedById: null,
           reviewedAt: null,

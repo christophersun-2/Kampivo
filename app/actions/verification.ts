@@ -9,6 +9,7 @@ import { requireUser } from "@/src/lib/auth";
 import { putObject, UploadError } from "@/src/lib/storage";
 import { newId } from "@/src/lib/crypto";
 import { BLOCKED_MESSAGE, isDetailBlocked, normalizeStudentId } from "@/src/lib/deletion";
+import { verificationIsCurrent } from "@/src/lib/verification";
 
 export type VerificationState = { error?: string; ok?: string };
 
@@ -23,7 +24,9 @@ export async function submitVerificationAction(
 ): Promise<VerificationState> {
   const user = await requireUser();
 
-  if (user.studentVerifiedAt) return { ok: "Your Student ID is already verified." };
+  if (verificationIsCurrent(user.studentVerifiedAt, user.studentVerificationExpiresAt)) {
+    return { ok: "Your Student ID is already verified." };
+  }
 
   const pending = await db
     .select({ id: studentVerifications.id })

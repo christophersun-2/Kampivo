@@ -1,4 +1,6 @@
 import { newId } from "./crypto";
+import { alertAdmins } from "./alerts";
+import { envProblemLines } from "./env-check";
 
 /**
  * Diagnostic system. It answers one question: why did this fail?
@@ -155,6 +157,31 @@ export async function reportError(error: unknown, input: ErrorInput): Promise<vo
       saveError instanceof Error ? saveError.message : String(saveError),
     );
   }
+
+  // Tell the admins. Students and buyers never get this mail, and the same
+  // route alerts at most once an hour, so a failing page cannot flood a inbox.
+  // A browser error uses one key for every page, because the sender is not
+  // signed in and could otherwise pick many page names to make many mails.
+  const alertKey =
+    input.source === "client" ? "error:client" : `error:${input.source}:${route ?? "none"}`;
+  await alertAdmins({
+    key: alertKey,
+    subject: `${facts.name} in ${route ?? input.source}`,
+    text: [
+      `Where: ${route ?? "(no route)"}${input.method ? ` (${input.method})` : ""}`,
+      `Source: ${input.source}`,
+      `Error: ${facts.name}`,
+      `Message: ${facts.message}`,
+      facts.code ? `Code: ${facts.code}` : "",
+      input.userId ? `User id: ${input.userId}` : "",
+      input.digest ? `Digest: ${input.digest}` : "",
+      `When: ${at}`,
+      "",
+      "Open Admin > Errors for the stack and the context.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  });
 }
 
 /** Called by instrumentation.ts for every uncaught server error. */
@@ -188,6 +215,7 @@ export function logStartup(): void {
   marker.__kampivoStartupLogged = true;
 
   const missing = ["DATABASE_URL", "AUTH_SECRET"].filter((name) => !process.env[name]);
+  const problems = envProblemLines();
   const facts = {
     node: process.version,
     env: process.env.NODE_ENV,
@@ -196,11 +224,24 @@ export function logStartup(): void {
     poolMax: process.env.DATABASE_POOL_MAX || "default",
     storageDir: process.env.STORAGE_DIR || ".storage",
     clamav: process.env.CLAMAV_HOST ? "set" : "off",
+    imageCheck: process.env.IMAGE_MODERATION_URL ? "on" : "off",
+    mail: process.env.RESEND_API_KEY && process.env.MAIL_FROM ? "set" : "off",
     missing,
+    problems,
   };
-  if (missing.length) {
+  if (missing.length || problems.length) {
     console.error("[diagnostic] start", JSON.stringify(facts));
   } else {
     console.info("[diagnostic] start", JSON.stringify(facts));
+  }
+
+  // One mail per boot when a setting is missing. Never prints the value.
+  if (problems.length) {
+    void alertAdmins({
+      key: "startup:env",
+      subject: "Server start: check the settings",
+      text: ["The server started with these setting problems:", "", ...problems.map((line) => `- ${line}`), "", "Open the deployment settings and fix the names above."].join("\n"),
+      windowMs: 6 * 60 * 60 * 1000,
+    });
   }
 }

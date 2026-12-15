@@ -12,6 +12,17 @@ import { rateLimits } from "@/src/db/schema";
  */
 export type LimitResult = { ok: true } | { ok: false; retryAfterSeconds: number };
 
+/**
+ * Client address, or "local" when no proxy header is present.
+ * The header can be faked when the app is exposed without a proxy, so a
+ * limit that matters must not rest on this value alone.
+ */
+export function ipFromHeaders(requestHeaders: Headers): string {
+  const forwarded = requestHeaders.get("x-forwarded-for") ?? "";
+  const first = forwarded.split(",")[0]?.trim() || "";
+  return first || requestHeaders.get("x-real-ip") || "local";
+}
+
 export async function rateLimit(
   key: string,
   limit = 8,

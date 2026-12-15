@@ -1,10 +1,10 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { and, count, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/src/lib/db";
-import { conversations, listings, messages, users } from "@/src/db/schema";
+import { conversations, listings, messages, userBlocks, users } from "@/src/db/schema";
 import { getCurrentUser } from "@/src/lib/auth";
 import { Crumb, EmptyState } from "@/components/ui";
 import { AlertIcon, MessageIcon } from "@/components/icons";
@@ -38,6 +38,9 @@ export default async function MessagesPage({ searchParams }: { searchParams: Par
 
   const buyer = alias(users, "buyer");
   const seller = alias(users, "seller");
+  // A conversation is hidden while either person has blocked the other.
+  const otherId = sql`case when ${conversations.buyerId} = ${user.id} then ${conversations.sellerId} else ${conversations.buyerId} end`;
+  const notBlocked = sql`not exists (select 1 from ${userBlocks} where (${userBlocks.blockerId} = ${user.id} and ${userBlocks.blockedId} = ${otherId}) or (${userBlocks.blockerId} = ${otherId} and ${userBlocks.blockedId} = ${user.id}))`;
 
   const rows = await db
     .select({
@@ -55,7 +58,7 @@ export default async function MessagesPage({ searchParams }: { searchParams: Par
     .innerJoin(buyer, eq(buyer.id, conversations.buyerId))
     .innerJoin(seller, eq(seller.id, conversations.sellerId))
     .leftJoin(listings, eq(listings.id, conversations.listingId))
-    .where(or(eq(conversations.buyerId, user.id), eq(conversations.sellerId, user.id)))
+    .where(and(or(eq(conversations.buyerId, user.id), eq(conversations.sellerId, user.id)), notBlocked))
     .orderBy(desc(conversations.lastMessageAt))
     .limit(PAGE_SIZE + 1)
     .offset((page - 1) * PAGE_SIZE);
